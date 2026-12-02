@@ -1,5 +1,7 @@
 # Embedded Tools
 
+[![CI](https://github.com/DanSimon/embedded-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/DanSimon/embedded-tools/actions/workflows/ci.yml)
+
 A suite of tools for building, testing and deploying Rust firmware on embedded devices, filling the gaps for
 projects that target multiple hardware versions. This repository holds six packages:
 
