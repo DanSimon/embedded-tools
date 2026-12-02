@@ -1,0 +1,2 @@
+extends:
+  chip: nrf54l15

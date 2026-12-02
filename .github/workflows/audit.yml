@@ -1,0 +1,57 @@
+# Audit: check the locked Rust and Python dependencies against the RustSec and PyPI advisory databases. It also runs
+# weekly, because a new advisory can affect a lockfile that hasn't changed.
+#
+# A known vulnerability fails the job. An advisory that has to be ignored gets an --ignore in its audit step (cargo
+# audit's or pip-audit's) and in CONTRIBUTING.md's copy of the command, with a comment giving the reason and when the
+# ignore can go. Unmaintained and unsound crates are only listed.
+name: Audit
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The boardspec crates, the macros' test fixture and the blinky example each have their own Cargo.lock.
+  rust:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-audit@0.23.0
+      # Every lock file is audited, and the step fails at the end if any audit failed. An ignored advisory goes here.
+      - name: cargo audit
+        run: >-
+          s=0; for lock in boardspec/Cargo.lock boardspec-macros/Cargo.lock boardspec-macros/tests/fixture/Cargo.lock
+          examples/blinky/Cargo.lock; do cargo audit --file "$lock" || s=1; done; [ "$s" = 0 ]
+
+  # uv.lock: every locked package of the workspace and its development tools, but the workspace's own packages.
+  python:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # The export goes to a file, so a failed export fails the step instead of auditing an empty list. An ignored
+      # advisory goes on the pip-audit line.
+      - name: pip-audit
+        run: |
+          req=$(mktemp)
+          uv export --quiet --frozen --all-groups --no-emit-workspace --output-file "$req"
+          uvx pip-audit==2.10.1 --strict --require-hashes --disable-pip -r "$req"

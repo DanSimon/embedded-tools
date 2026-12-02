@@ -1,0 +1,7 @@
+extends: parts/i2c
+bmp:
+  model: bmp581
+  interface: I2C
+  addr: 0x46
+i2c:
+  pullups: external

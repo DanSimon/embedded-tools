@@ -1,0 +1,3 @@
+include: parts/a
+led:
+  model: gpio

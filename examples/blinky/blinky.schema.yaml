@@ -1,0 +1,26 @@
+# The facts blinky reads from a board's spec, and which it needs. build.rs checks the spec it builds for against this.
+board:
+  description: optional                            # the board, in a line, for people
+chip:
+  mfg: optional                                    # the chip (nordic, nrf52, nrf52833), for people and needs
+  series: optional
+  model: optional
+rust:
+  target: required                                 # cargo's target (edeploy)
+  features: required values nrf52833 nrf52840 nrf54l15   # blinky's chip feature (edeploy)
+probe:
+  chip: optional                                   # probe-rs's chip name, to deploy (edeploy)
+memory:
+  flash_origin: required                           # the linker's memory map (build.rs): 0x00000000, 512K
+  flash_length: required
+  ram_origin: required
+  ram_length: required
+led:
+  model: required values ws2812 gpio
+  instance: required only if led.model=ws2812      # the PWM peripheral that drives it (PWM0)
+  data_pin: required only if led.model=ws2812      # its data pin (P0_09)
+  enable_pin: optional only if led.model=ws2812    # a pin driven high to power it
+  pin: required only if led.model=gpio             # the LED's pin
+  active: required only if led.model=gpio values high low   # the level that lights it
+power:
+  reg0_voltage: optional values 1V8 2V1 2V4 2V7 3V0 3V3   # the nRF52's GPIO rail: embassy-nrf's Reg0Voltage without the _

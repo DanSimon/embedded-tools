@@ -1,0 +1,8 @@
+# Includes that disagree on a fact the board sets itself, and agree (through parts/i2c) on another.
+extends: modules/bc15m
+include: parts/bmp581   parts/lis3dh
+board:
+  product: motion1
+  extends: an ordinary fact below the top level
+i2c:
+  pullups: external

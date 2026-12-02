@@ -1,0 +1,333 @@
+{
+  "baro1": {
+    "facts": {
+      "bmp.addr": "0x47",
+      "bmp.interface": "I2C",
+      "bmp.model": "bmp581",
+      "bmp.sda_pin": "P1_15",
+      "board.product": "baro1",
+      "board.profile": "baro1",
+      "chip.mfg": "nordic",
+      "chip.model": "nrf54l15",
+      "chip.series": "nrf54",
+      "clock.lfclk": "ExternalXtal",
+      "i2c.pullups": "external",
+      "i2c.speed": "400k",
+      "led.data_pin": "P1_09",
+      "led.model": "ws2812",
+      "memory.flash_length": "1524K",
+      "memory.flash_origin": "0x0",
+      "memory.ram_length": "256K",
+      "memory.ram_origin": "0x20000000",
+      "module.mfg": "fanstel",
+      "module.model": "bc15m",
+      "power.vdd": "5V",
+      "probe.chip": "nRF54L15_xxAA",
+      "rust.features": "nrf54l15",
+      "rust.target": "thumbv8m.main-none-eabihf"
+    },
+    "origins": {
+      "bmp.addr": "baro1",
+      "bmp.interface": "parts/bmp581",
+      "bmp.model": "parts/bmp581",
+      "bmp.sda_pin": "baro1",
+      "board.product": "baro1",
+      "board.profile": "baro1",
+      "chip.mfg": "chips/nrf54l15",
+      "chip.model": "chips/nrf54l15",
+      "chip.series": "chips/nrf54l15",
+      "clock.lfclk": "modules/bc15m",
+      "i2c.pullups": "parts/bmp581",
+      "i2c.speed": "parts/i2c",
+      "led.data_pin": "baro1",
+      "led.model": "parts/ws2812",
+      "memory.flash_length": "chips/nrf54l15",
+      "memory.flash_origin": "chips/nrf54l15",
+      "memory.ram_length": "chips/nrf54l15",
+      "memory.ram_origin": "chips/nrf54l15",
+      "module.mfg": "modules/bc15m",
+      "module.model": "modules/bc15m",
+      "power.vdd": "parts/ws2812",
+      "probe.chip": "chips/nrf54l15",
+      "rust.features": "chips/nrf54l15",
+      "rust.target": "chips/nrf54l15"
+    },
+    "files": [
+      "baro1.yaml",
+      "modules/bc15m.yaml",
+      "chips/nrf54l15.yaml",
+      "parts/bmp581.yaml",
+      "parts/i2c.yaml",
+      "parts/ws2812.yaml"
+    ]
+  },
+  "baro1_b": {
+    "facts": {
+      "bmp.addr": "0x47",
+      "bmp.interface": "I2C",
+      "bmp.model": "bmp581",
+      "bmp.sda_pin": "P1_15",
+      "board.product": "baro1",
+      "board.profile": "baro1_b",
+      "chip.mfg": "nordic",
+      "chip.model": "nrf54l15",
+      "chip.series": "nrf54",
+      "clock.lfclk": "ExternalXtal",
+      "i2c.pullups": "external",
+      "i2c.speed": "400k",
+      "led.data_pin": "P1_10",
+      "led.model": "ws2812",
+      "memory.flash_length": "1524K",
+      "memory.flash_origin": "0x0",
+      "memory.ram_length": "256K",
+      "memory.ram_origin": "0x20000000",
+      "module.mfg": "fanstel",
+      "module.model": "bc15m",
+      "power.vdd": "5V",
+      "probe.chip": "nRF54L15_xxAA",
+      "rust.features": "nrf54l15",
+      "rust.target": "thumbv8m.main-none-eabihf"
+    },
+    "origins": {
+      "bmp.addr": "baro1",
+      "bmp.interface": "parts/bmp581",
+      "bmp.model": "parts/bmp581",
+      "bmp.sda_pin": "baro1",
+      "board.product": "baro1",
+      "board.profile": "baro1_b",
+      "chip.mfg": "chips/nrf54l15",
+      "chip.model": "chips/nrf54l15",
+      "chip.series": "chips/nrf54l15",
+      "clock.lfclk": "modules/bc15m",
+      "i2c.pullups": "parts/bmp581",
+      "i2c.speed": "parts/i2c",
+      "led.data_pin": "baro1_b",
+      "led.model": "parts/ws2812",
+      "memory.flash_length": "chips/nrf54l15",
+      "memory.flash_origin": "chips/nrf54l15",
+      "memory.ram_length": "chips/nrf54l15",
+      "memory.ram_origin": "chips/nrf54l15",
+      "module.mfg": "modules/bc15m",
+      "module.model": "modules/bc15m",
+      "power.vdd": "parts/ws2812",
+      "probe.chip": "chips/nrf54l15",
+      "rust.features": "chips/nrf54l15",
+      "rust.target": "chips/nrf54l15"
+    },
+    "files": [
+      "baro1_b.yaml",
+      "baro1.yaml",
+      "modules/bc15m.yaml",
+      "chips/nrf54l15.yaml",
+      "parts/bmp581.yaml",
+      "parts/i2c.yaml",
+      "parts/ws2812.yaml"
+    ]
+  },
+  "motion1": {
+    "facts": {
+      "accel.addr": "0x18",
+      "accel.model": "lis3dh",
+      "bmp.addr": "0x46",
+      "bmp.interface": "I2C",
+      "bmp.model": "bmp581",
+      "board.extends": "an ordinary fact below the top level",
+      "board.product": "motion1",
+      "chip.mfg": "nordic",
+      "chip.model": "nrf54l15",
+      "chip.series": "nrf54",
+      "clock.lfclk": "ExternalXtal",
+      "i2c.pullups": "external",
+      "i2c.speed": "400k",
+      "memory.flash_length": "1524K",
+      "memory.flash_origin": "0x0",
+      "memory.ram_length": "256K",
+      "memory.ram_origin": "0x20000000",
+      "module.mfg": "fanstel",
+      "module.model": "bc15m",
+      "power.vdd": "3V3",
+      "probe.chip": "nRF54L15_xxAA",
+      "rust.features": "nrf54l15",
+      "rust.target": "thumbv8m.main-none-eabihf"
+    },
+    "origins": {
+      "accel.addr": "parts/lis3dh",
+      "accel.model": "parts/lis3dh",
+      "bmp.addr": "parts/bmp581",
+      "bmp.interface": "parts/bmp581",
+      "bmp.model": "parts/bmp581",
+      "board.extends": "motion1",
+      "board.product": "motion1",
+      "chip.mfg": "chips/nrf54l15",
+      "chip.model": "chips/nrf54l15",
+      "chip.series": "chips/nrf54l15",
+      "clock.lfclk": "modules/bc15m",
+      "i2c.pullups": "motion1",
+      "i2c.speed": "parts/i2c",
+      "memory.flash_length": "chips/nrf54l15",
+      "memory.flash_origin": "chips/nrf54l15",
+      "memory.ram_length": "chips/nrf54l15",
+      "memory.ram_origin": "chips/nrf54l15",
+      "module.mfg": "modules/bc15m",
+      "module.model": "modules/bc15m",
+      "power.vdd": "modules/bc15m",
+      "probe.chip": "chips/nrf54l15",
+      "rust.features": "chips/nrf54l15",
+      "rust.target": "chips/nrf54l15"
+    },
+    "files": [
+      "motion1.yaml",
+      "modules/bc15m.yaml",
+      "chips/nrf54l15.yaml",
+      "parts/bmp581.yaml",
+      "parts/i2c.yaml",
+      "parts/lis3dh.yaml"
+    ]
+  },
+  "plain": {
+    "facts": {
+      "board.product": "plain",
+      "chip.model": "nrf52840"
+    },
+    "origins": {
+      "board.product": "plain",
+      "chip.model": "plain"
+    },
+    "files": [
+      "plain.yaml"
+    ]
+  },
+  "chips/nrf54l15": {
+    "facts": {
+      "chip.mfg": "nordic",
+      "chip.model": "nrf54l15",
+      "chip.series": "nrf54",
+      "clock.lfclk": "InternalRC",
+      "memory.flash_length": "1524K",
+      "memory.flash_origin": "0x0",
+      "memory.ram_length": "256K",
+      "memory.ram_origin": "0x20000000",
+      "power.vdd": "1V8",
+      "probe.chip": "nRF54L15_xxAA",
+      "rust.features": "nrf54l15",
+      "rust.target": "thumbv8m.main-none-eabihf"
+    },
+    "origins": {
+      "chip.mfg": "chips/nrf54l15",
+      "chip.model": "chips/nrf54l15",
+      "chip.series": "chips/nrf54l15",
+      "clock.lfclk": "chips/nrf54l15",
+      "memory.flash_length": "chips/nrf54l15",
+      "memory.flash_origin": "chips/nrf54l15",
+      "memory.ram_length": "chips/nrf54l15",
+      "memory.ram_origin": "chips/nrf54l15",
+      "power.vdd": "chips/nrf54l15",
+      "probe.chip": "chips/nrf54l15",
+      "rust.features": "chips/nrf54l15",
+      "rust.target": "chips/nrf54l15"
+    },
+    "files": [
+      "chips/nrf54l15.yaml"
+    ]
+  },
+  "modules/bc15m": {
+    "facts": {
+      "chip.mfg": "nordic",
+      "chip.model": "nrf54l15",
+      "chip.series": "nrf54",
+      "clock.lfclk": "ExternalXtal",
+      "memory.flash_length": "1524K",
+      "memory.flash_origin": "0x0",
+      "memory.ram_length": "256K",
+      "memory.ram_origin": "0x20000000",
+      "module.mfg": "fanstel",
+      "module.model": "bc15m",
+      "power.vdd": "3V3",
+      "probe.chip": "nRF54L15_xxAA",
+      "rust.features": "nrf54l15",
+      "rust.target": "thumbv8m.main-none-eabihf"
+    },
+    "origins": {
+      "chip.mfg": "chips/nrf54l15",
+      "chip.model": "chips/nrf54l15",
+      "chip.series": "chips/nrf54l15",
+      "clock.lfclk": "modules/bc15m",
+      "memory.flash_length": "chips/nrf54l15",
+      "memory.flash_origin": "chips/nrf54l15",
+      "memory.ram_length": "chips/nrf54l15",
+      "memory.ram_origin": "chips/nrf54l15",
+      "module.mfg": "modules/bc15m",
+      "module.model": "modules/bc15m",
+      "power.vdd": "modules/bc15m",
+      "probe.chip": "chips/nrf54l15",
+      "rust.features": "chips/nrf54l15",
+      "rust.target": "chips/nrf54l15"
+    },
+    "files": [
+      "modules/bc15m.yaml",
+      "chips/nrf54l15.yaml"
+    ]
+  },
+  "parts/bmp581": {
+    "facts": {
+      "bmp.addr": "0x46",
+      "bmp.interface": "I2C",
+      "bmp.model": "bmp581",
+      "i2c.pullups": "external",
+      "i2c.speed": "400k"
+    },
+    "origins": {
+      "bmp.addr": "parts/bmp581",
+      "bmp.interface": "parts/bmp581",
+      "bmp.model": "parts/bmp581",
+      "i2c.pullups": "parts/bmp581",
+      "i2c.speed": "parts/i2c"
+    },
+    "files": [
+      "parts/bmp581.yaml",
+      "parts/i2c.yaml"
+    ]
+  },
+  "parts/i2c": {
+    "facts": {
+      "i2c.speed": "400k"
+    },
+    "origins": {
+      "i2c.speed": "parts/i2c"
+    },
+    "files": [
+      "parts/i2c.yaml"
+    ]
+  },
+  "parts/lis3dh": {
+    "facts": {
+      "accel.addr": "0x18",
+      "accel.model": "lis3dh",
+      "i2c.pullups": "internal",
+      "i2c.speed": "400k"
+    },
+    "origins": {
+      "accel.addr": "parts/lis3dh",
+      "accel.model": "parts/lis3dh",
+      "i2c.pullups": "parts/lis3dh",
+      "i2c.speed": "parts/i2c"
+    },
+    "files": [
+      "parts/lis3dh.yaml",
+      "parts/i2c.yaml"
+    ]
+  },
+  "parts/ws2812": {
+    "facts": {
+      "led.model": "ws2812",
+      "power.vdd": "5V"
+    },
+    "origins": {
+      "led.model": "parts/ws2812",
+      "power.vdd": "parts/ws2812"
+    },
+    "files": [
+      "parts/ws2812.yaml"
+    ]
+  }
+}

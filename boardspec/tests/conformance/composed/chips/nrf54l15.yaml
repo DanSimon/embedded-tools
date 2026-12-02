@@ -1,0 +1,19 @@
+# The nRF54L15 alone: what every board on it shares.
+chip:
+  mfg: nordic
+  series: nrf54
+  model: nrf54l15
+rust:
+  target: thumbv8m.main-none-eabihf
+  features: nrf54l15
+probe:
+  chip: nRF54L15_xxAA
+memory:
+  flash_origin: 0x0
+  flash_length: 1524K
+  ram_origin: 0x20000000
+  ram_length: 256K
+clock:
+  lfclk: InternalRC
+power:
+  vdd: 1V8

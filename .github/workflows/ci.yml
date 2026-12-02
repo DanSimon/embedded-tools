@@ -1,0 +1,147 @@
+# CI: lint, type-check and test the Python packages and the boardspec crates, and cross-compile the blinky example,
+# on GitHub-hosted Linux runners (no hardware, no secrets). Each check is its own step and runs its tool directly, with
+# the same command CONTRIBUTING.md gives for it.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # pytest-hwi, probectl, boardspec (Python) and edeploy: ruff, mypy and the pytest suite, per Python version.
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --locked
+      - name: ruff check
+        run: uv run --locked ruff check
+      - name: ruff format
+        run: uv run --locked ruff format --check
+      - name: mypy
+        run: uv run --locked mypy
+      - name: pytest
+        run: uv run --locked pytest
+
+  # boardspec: rustfmt, clippy and tests at the crate's MSRV (its rust-version) and on stable, with and without
+  # default features.
+  boardspec:
+    name: boardspec (Rust ${{ matrix.rust }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The MSRV is the crates' rust-version; pytest-hwi/tests/test_release.py keeps the two equal.
+          - rust: msrv
+            toolchain: "1.88"
+          - rust: stable
+            toolchain: stable
+    defaults:
+      run:
+        working-directory: boardspec
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The override is per folder, and every step of this job runs in boardspec/.
+      - name: Install Rust
+        run: |
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt,clippy
+          rustup override set "${{ matrix.toolchain }}"
+          rustc --version
+      - name: cargo fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: clippy (no default features)
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+      - name: cargo test
+        run: cargo test --locked
+      - name: cargo test (no default features)
+        run: cargo test --locked --no-default-features
+
+  # boardspec-macros: rustfmt, clippy and tests at the crate's MSRV and on stable. Its tests build tests/fixture, a
+  # crate of its own that runs boardspec's build helper and uses each macro.
+  boardspec-macros:
+    name: boardspec-macros (Rust ${{ matrix.rust }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The MSRV is the crates' rust-version; pytest-hwi/tests/test_release.py keeps the two equal.
+          - rust: msrv
+            toolchain: "1.88"
+          - rust: stable
+            toolchain: stable
+    defaults:
+      run:
+        working-directory: boardspec-macros
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The override is per folder, and every step of this job runs in boardspec-macros/.
+      - name: Install Rust
+        run: |
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt,clippy
+          rustup override set "${{ matrix.toolchain }}"
+          rustc --version
+      - name: cargo fmt
+        run: cargo fmt --check
+      - name: cargo fmt (test fixture)
+        run: cargo fmt --check --manifest-path tests/fixture/Cargo.toml
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        run: cargo test --locked
+
+  # examples/blinky: rustfmt, a build through edeploy for each of its specs, and clippy for the default board. Its
+  # rust-toolchain.toml makes rustup install the pinned toolchain and the cross targets.
+  blinky:
+    name: blinky example
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/blinky
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          uv sync --locked
+          rustup toolchain install
+          rustc --version
+      - name: cargo fmt
+        run: cargo fmt --check
+      # Every spec builds, and the step fails at the end if any failed.
+      - name: build each spec
+        run: >-
+          s=0; for spec in nrf52833 nrf52840 nrf54l15; do uv run --locked edeploy build --spec "$spec" || s=1; done;
+          [ "$s" = 0 ]
+      - name: clippy
+        run: cargo clippy --locked -- -D warnings

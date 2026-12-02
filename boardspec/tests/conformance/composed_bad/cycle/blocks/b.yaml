@@ -1,0 +1,3 @@
+extends: blocks/a
+b:
+  x: "1"

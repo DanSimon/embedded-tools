@@ -1,0 +1,46 @@
+# pre-commit hooks: the fast checks (lint, format, types) run on each commit, a subset of the checks CONTRIBUTING.md
+# lists; the tests, clippy and the blinky builds are left to CI and those commands. Every hook is local and runs the
+# tools of the repository's own environment, so their versions come from uv.lock and Cargo's toolchains. The
+# formatters rewrite files: re-stage them and commit again.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        # mypy's settings in pyproject.toml list the packages it checks.
+        entry: uv run --frozen mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: cargo-fmt-boardspec
+        name: cargo fmt (boardspec)
+        entry: cargo fmt --manifest-path boardspec/Cargo.toml
+        language: system
+        files: ^boardspec/.*\.rs$
+        pass_filenames: false
+      - id: cargo-fmt-boardspec-macros
+        name: cargo fmt (boardspec-macros)
+        # The fixture is a crate of its own, outside the macros crate's cargo fmt.
+        entry: >-
+          sh -c 'cargo fmt --manifest-path boardspec-macros/Cargo.toml &&
+          cargo fmt --manifest-path boardspec-macros/tests/fixture/Cargo.toml'
+        language: system
+        files: ^boardspec-macros/.*\.rs$
+        pass_filenames: false
+      - id: cargo-fmt-blinky
+        name: cargo fmt (blinky)
+        # Run from the folder so its rust-toolchain.toml picks the pinned rustfmt.
+        entry: sh -c 'cd examples/blinky && cargo fmt'
+        language: system
+        files: ^examples/blinky/.*\.rs$
+        pass_filenames: false

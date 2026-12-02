@@ -1,0 +1,6 @@
+# A pinned toolchain, so `cargo fmt` and `cargo clippy` agree in CI and on every checkout, with the cross targets
+# the specs name (nRF52: Cortex-M4F; nRF54L15: Cortex-M33 with FPU).
+[toolchain]
+channel = "1.94.0"
+components = ["rustfmt", "clippy"]
+targets = ["thumbv7em-none-eabihf", "thumbv8m.main-none-eabihf"]

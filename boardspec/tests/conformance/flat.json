@@ -1,0 +1,64 @@
+{
+  "awkward": {
+    "hex": "0x46",
+    "float": "2.0",
+    "on_word": "on",
+    "no_word": "no",
+    "exp": "1e3",
+    "octal": "0o17",
+    "underscored": "1_000",
+    "quoted": "quoted",
+    "single": "single",
+    "quoted_number": "0x46",
+    "spaced": "Wrist unit, Fanstel BC15M module",
+    "upper-Case_key": "P1_13",
+    "pins.sda": "P0_05",
+    "pins.scl": "P1_09",
+    "a.b.c.d": "deep"
+  },
+  "dk54l15": {
+    "board.product": "dk54l15",
+    "board.profile": "dk54l15",
+    "chip.mfg": "nordic",
+    "chip.series": "nrf54",
+    "chip.model": "nrf54l15"
+  },
+  "widget5_1": {
+    "board.product": "widget5",
+    "board.profile": "widget5_1",
+    "chip.mfg": "nordic",
+    "chip.series": "nrf52",
+    "chip.model": "nrf52833",
+    "rust.target": "thumbv7em-none-eabihf",
+    "rust.features": "nrf52833",
+    "bmp.model": "bmp581",
+    "bmp.interface": "I2C",
+    "bmp.instance": "TWISPI1",
+    "bmp.irq": "TWISPI1",
+    "bmp.sda_pin": "P0_05",
+    "bmp.scl_pin": "P1_09",
+    "bmp.addr": "0x46"
+  },
+  "widget6": {
+    "board.product": "widget6",
+    "board.profile": "widget6",
+    "board.description": "Wrist unit, Fanstel BC15M module",
+    "chip.mfg": "nordic",
+    "chip.series": "nrf54",
+    "chip.model": "nrf54l15",
+    "bmp.model": "bmp581",
+    "bmp.instance": "SERIAL22",
+    "bmp.sda_pin": "P1_13",
+    "bmp.addr": "0x46",
+    "battery.scale": "2.0"
+  },
+  "nice_nano_bmp390": {
+    "board.product": "nice_nano_bmp390",
+    "board.profile": "nice_nano_bmp390",
+    "chip.mfg": "nordic",
+    "chip.series": "nrf52",
+    "chip.model": "nrf52840",
+    "bmp.model": "bmp390",
+    "bmp.addr": "0x77"
+  }
+}

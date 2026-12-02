@@ -1,0 +1,5 @@
+# Overrides the module's power.vdd: an include wins over the parent.
+led:
+  model: ws2812
+power:
+  vdd: 5V

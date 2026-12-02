@@ -1,0 +1,3 @@
+# What both I2C parts share: two includes that extend it make a diamond.
+i2c:
+  speed: 400k

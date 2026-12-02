@@ -1,0 +1,22 @@
+# An example: the bench's nRF52833 board. Copy and change it for a board wired otherwise.
+board:
+  description: An nRF52833 board with a WS2812 on P0.09, powered through P0.10
+chip:
+  mfg: nordic
+  series: nrf52
+  model: nrf52833
+rust:
+  target: thumbv7em-none-eabihf
+  features: nrf52833
+probe:
+  chip: nRF52833_xxAA
+memory:
+  flash_origin: 0x00000000
+  flash_length: 512K
+  ram_origin: 0x20000000
+  ram_length: 128K
+led:
+  model: ws2812
+  instance: PWM0
+  data_pin: P0_09
+  enable_pin: P0_10

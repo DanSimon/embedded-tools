@@ -1,0 +1,21 @@
+# A host crate whose build.rs runs boardspec::build and whose code uses each macro; tests/fixture.rs builds and runs it.
+[package]
+name = "boardspec-macros-fixture"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[features]
+# Uses a fact the spec lacks, so the build must fail with the macro's error.
+unknown-fact = []
+# Turns on a part the spec lacks, so check_parts must fail the build.
+epd = []
+
+[dependencies]
+boardspec-macros = { path = "../.." }
+
+[build-dependencies]
+boardspec = { path = "../../../boardspec", default-features = false }

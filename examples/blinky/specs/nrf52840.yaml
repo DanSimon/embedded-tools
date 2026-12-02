@@ -1,0 +1,24 @@
+# An example: the bench's nRF52840 board. Copy and change it for a board wired otherwise.
+board:
+  description: An nRF52840 board with a plain LED on P0.15, its GPIO rail from REG0
+chip:
+  mfg: nordic
+  series: nrf52
+  model: nrf52840
+rust:
+  target: thumbv7em-none-eabihf
+  features: nrf52840
+probe:
+  chip: nRF52840_xxAA
+memory:
+  flash_origin: 0x00000000
+  flash_length: 1024K
+  ram_origin: 0x20000000
+  ram_length: 256K
+# An erased UICR leaves REG0 at 1.8 V, too low to light this board's LED.
+power:
+  reg0_voltage: 3V3
+led:
+  model: gpio
+  pin: P0_15
+  active: high

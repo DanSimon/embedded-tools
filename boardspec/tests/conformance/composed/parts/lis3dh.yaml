@@ -1,0 +1,7 @@
+# Disagrees with parts/bmp581 on i2c.pullups, which a board including both must set itself.
+extends: parts/i2c
+accel:
+  model: lis3dh
+  addr: 0x18
+i2c:
+  pullups: internal

@@ -1,0 +1,23 @@
+# An example: the bench's nRF54L15 board. Copy and change it for a board wired otherwise.
+board:
+  description: An nRF54L15 board with a WS2812 on P1.09, powered through P1.02
+chip:
+  mfg: nordic
+  series: nrf54
+  model: nrf54l15
+rust:
+  target: thumbv8m.main-none-eabihf
+  features: nrf54l15
+probe:
+  chip: nRF54L15
+# 1524 KB of application RRAM.
+memory:
+  flash_origin: 0x00000000
+  flash_length: 1524K
+  ram_origin: 0x20000000
+  ram_length: 256K
+led:
+  model: ws2812
+  instance: PWM21
+  data_pin: P1_09
+  enable_pin: P1_02

@@ -1,0 +1,523 @@
+[
+  {
+    "name": "tab_after_value",
+    "text": "a: b\t\n",
+    "error": "line 1, column 5: tabs aren't allowed"
+  },
+  {
+    "name": "tab_after_colon",
+    "text": "a:\tb\n",
+    "error": "line 1, column 3: tabs aren't allowed"
+  },
+  {
+    "name": "tab_before_colon",
+    "text": "a\t: b\n",
+    "error": "line 1, column 2: tabs aren't allowed"
+  },
+  {
+    "name": "tab_indent",
+    "text": "a:\n\tb: c\n",
+    "error": "line 2, column 1: tabs aren't allowed"
+  },
+  {
+    "name": "tab_after_indent",
+    "text": "a:\n  \tb: c\n",
+    "error": "line 2, column 3: tabs aren't allowed"
+  },
+  {
+    "name": "tab_indented_comment",
+    "text": "\t# note\na: b\n",
+    "error": "line 1, column 1: tabs aren't allowed"
+  },
+  {
+    "name": "tab_in_comment",
+    "text": "a: b # x\ty\n",
+    "error": "line 1, column 9: tabs aren't allowed"
+  },
+  {
+    "name": "tab_only_line",
+    "text": "a: b\n\t\nc: d\n",
+    "error": "line 2, column 1: tabs aren't allowed"
+  },
+  {
+    "name": "tab_in_double_quotes",
+    "text": "a: \"x\ty\"\n",
+    "error": "line 1, column 6: tabs aren't allowed"
+  },
+  {
+    "name": "tab_in_single_quotes",
+    "text": "a: 'x\ty'\n",
+    "error": "line 1, column 6: tabs aren't allowed"
+  },
+  {
+    "name": "tab_in_quoted_continuation",
+    "text": "a: \"x\n\ty\"\n",
+    "error": "line 2, column 1: tabs aren't allowed"
+  },
+  {
+    "name": "tab_on_last_line",
+    "text": "a: b\nc: d\t",
+    "error": "line 2, column 5: tabs aren't allowed"
+  },
+  {
+    "name": "tab_after_document_start",
+    "text": "---\t\na: b\n",
+    "error": "line 1, column 4: tabs aren't allowed"
+  },
+  {
+    "name": "nul",
+    "text": "a: x\u0000y\n",
+    "error": "line 1, column 5: character U+0000 isn't allowed"
+  },
+  {
+    "name": "bel",
+    "text": "a: x\u0007y\n",
+    "error": "line 1, column 5: character U+0007 isn't allowed"
+  },
+  {
+    "name": "bel_in_comment",
+    "text": "# \u0007\na: b\n",
+    "error": "line 1, column 3: character U+0007 isn't allowed"
+  },
+  {
+    "name": "bel_in_quotes",
+    "text": "a: \"x\u0007\"\n",
+    "error": "line 1, column 6: character U+0007 isn't allowed"
+  },
+  {
+    "name": "vertical_tab",
+    "text": "a: x\u000by\n",
+    "error": "line 1, column 5: character U+000B isn't allowed"
+  },
+  {
+    "name": "form_feed",
+    "text": "a: b\n\f\nc: d\n",
+    "error": "line 2, column 1: character U+000C isn't allowed"
+  },
+  {
+    "name": "escape",
+    "text": "a: \u001b[0m\n",
+    "error": "line 1, column 4: character U+001B isn't allowed"
+  },
+  {
+    "name": "unit_separator",
+    "text": "a: x\u001f\n",
+    "error": "line 1, column 5: character U+001F isn't allowed"
+  },
+  {
+    "name": "del",
+    "text": "a: x\u007fy\n",
+    "error": "line 1, column 5: character U+007F isn't allowed"
+  },
+  {
+    "name": "c1_first",
+    "text": "a: x\u0080\n",
+    "error": "line 1, column 5: character U+0080 isn't allowed"
+  },
+  {
+    "name": "c1_last",
+    "text": "a: x\u009f\n",
+    "error": "line 1, column 5: character U+009F isn't allowed"
+  },
+  {
+    "name": "nel_in_value",
+    "text": "a: x\u0085y\n",
+    "error": "line 1, column 5: character U+0085 isn't allowed"
+  },
+  {
+    "name": "nel_as_line_break",
+    "text": "a: b\u0085c: d\n",
+    "error": "line 1, column 5: character U+0085 isn't allowed"
+  },
+  {
+    "name": "line_separator_in_value",
+    "text": "a: x\u2028y\n",
+    "error": "line 1, column 5: character U+2028 isn't allowed"
+  },
+  {
+    "name": "line_separator_as_line_break",
+    "text": "a: b\u2028c: d\n",
+    "error": "line 1, column 5: character U+2028 isn't allowed"
+  },
+  {
+    "name": "paragraph_separator",
+    "text": "a: b\u2029c: d\n",
+    "error": "line 1, column 5: character U+2029 isn't allowed"
+  },
+  {
+    "name": "noncharacter_fffe",
+    "text": "a: x\ufffe\n",
+    "error": "line 1, column 5: character U+FFFE isn't allowed"
+  },
+  {
+    "name": "noncharacter_ffff",
+    "text": "a: x\uffff\n",
+    "error": "line 1, column 5: character U+FFFF isn't allowed"
+  },
+  {
+    "name": "character_before_tab",
+    "text": "a: \u0007\t\n",
+    "error": "line 1, column 4: character U+0007 isn't allowed"
+  },
+  {
+    "name": "character_before_directive",
+    "text": "%YAML\u0007 1.2\n---\na: b\n",
+    "error": "line 1, column 6: character U+0007 isn't allowed"
+  },
+  {
+    "name": "first_problem_in_file_order",
+    "text": "a: b\nc: \u0007\nd:\te\n",
+    "error": "line 2, column 4: character U+0007 isn't allowed"
+  },
+  {
+    "name": "bom_at_start",
+    "text": "\ufeffa: b\n",
+    "facts": {
+      "a": "b"
+    }
+  },
+  {
+    "name": "bom_not_counted",
+    "text": "\ufeffa: x\u0007\n",
+    "error": "line 1, column 5: character U+0007 isn't allowed"
+  },
+  {
+    "name": "bom_twice",
+    "text": "\ufeff\ufeffa: b\n",
+    "error": "line 1, column 1: character U+FEFF isn't allowed"
+  },
+  {
+    "name": "bom_mid_line",
+    "text": "a: x\ufeffy\n",
+    "error": "line 1, column 5: character U+FEFF isn't allowed"
+  },
+  {
+    "name": "bom_mid_file",
+    "text": "a: b\n\ufeffc: d\n",
+    "error": "line 2, column 1: character U+FEFF isn't allowed"
+  },
+  {
+    "name": "crlf",
+    "text": "a: b\r\nc:\r\n  d: e\r\n",
+    "facts": {
+      "a": "b",
+      "c.d": "e"
+    }
+  },
+  {
+    "name": "crlf_blank_line",
+    "text": "a: b\r\n\r\nc: d\r\n",
+    "facts": {
+      "a": "b",
+      "c": "d"
+    }
+  },
+  {
+    "name": "lone_cr",
+    "text": "a: b\rc: d\n",
+    "error": "line 1, column 5: character U+000D isn't allowed"
+  },
+  {
+    "name": "cr_at_end",
+    "text": "a: b\r",
+    "error": "line 1, column 5: character U+000D isn't allowed"
+  },
+  {
+    "name": "cr_cr_lf",
+    "text": "a: b\r\r\n",
+    "error": "line 1, column 5: character U+000D isn't allowed"
+  },
+  {
+    "name": "no_final_newline",
+    "text": "a: b\nc: d",
+    "facts": {
+      "a": "b",
+      "c": "d"
+    }
+  },
+  {
+    "name": "non_ascii",
+    "text": "a: caf\u00e9 \u2713\nb: \u00a0x\u00a0\nc: \ud83d\ude00\n# \u00fcn\u00efcode comment\n",
+    "facts": {
+      "a": "caf\u00e9 \u2713",
+      "b": "\u00a0x\u00a0",
+      "c": "\ud83d\ude00"
+    }
+  },
+  {
+    "name": "quoted_non_ascii",
+    "text": "a: \"\u00a0x\u00a0\"\n",
+    "facts": {
+      "a": "\u00a0x\u00a0"
+    }
+  },
+  {
+    "name": "escaped_tab",
+    "text": "a: \"x\\ty\"\n",
+    "facts": {
+      "a": "x\ty"
+    }
+  },
+  {
+    "name": "escaped_bel",
+    "text": "a: \"\\a\"\n",
+    "facts": {
+      "a": "\u0007"
+    }
+  },
+  {
+    "name": "escaped_nel",
+    "text": "a: \"\\N\"\n",
+    "facts": {
+      "a": "\u0085"
+    }
+  },
+  {
+    "name": "escaped_unicode",
+    "text": "a: \"\\u00e9\\U0001F600\"\n",
+    "facts": {
+      "a": "\u00e9\ud83d\ude00"
+    }
+  },
+  {
+    "name": "escaped_quote",
+    "text": "a: \"say \\\"hi\\\" \\\\o/\"\nb: 'it''s'\n",
+    "facts": {
+      "a": "say \"hi\" \\o/",
+      "b": "it's"
+    }
+  },
+  {
+    "name": "escaped_surrogate",
+    "text": "a: \"\\uD800\"\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "escaped_surrogate_key",
+    "text": "\"\\uDC00\": b\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "escape_past_unicode",
+    "text": "a: \"\\U00110000\"\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "unknown_escape",
+    "text": "a: \"\\q\"\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "yaml_directive",
+    "text": "%YAML 1.2\n---\na: b\n",
+    "error": "line 1: directives aren't allowed"
+  },
+  {
+    "name": "yaml_2_directive",
+    "text": "%YAML 2.0\n---\na: b\n",
+    "error": "line 1: directives aren't allowed"
+  },
+  {
+    "name": "tag_directive",
+    "text": "%TAG !e! tag:example.com,2000:\n---\na: b\n",
+    "error": "line 1: directives aren't allowed"
+  },
+  {
+    "name": "directive_after_content",
+    "text": "a: b\n%x\n",
+    "error": "line 2: directives aren't allowed"
+  },
+  {
+    "name": "percent_in_value",
+    "text": "a: \"%x\"\nb: x%\n",
+    "facts": {
+      "a": "%x",
+      "b": "x%"
+    }
+  },
+  {
+    "name": "document_start",
+    "text": "---\na: b\n",
+    "facts": {
+      "a": "b"
+    }
+  },
+  {
+    "name": "document_end_last",
+    "text": "a: b\n...\n",
+    "error": "line 2: document end markers aren't allowed"
+  },
+  {
+    "name": "document_end_first",
+    "text": "...\na: b\n",
+    "error": "line 1: document end markers aren't allowed"
+  },
+  {
+    "name": "document_end_comment",
+    "text": "a: b\n... # end\n",
+    "error": "line 2: document end markers aren't allowed"
+  },
+  {
+    "name": "document_end_no_newline",
+    "text": "a: b\n...",
+    "error": "line 2: document end markers aren't allowed"
+  },
+  {
+    "name": "dots_as_value",
+    "text": "a: ...\nb: '...'\n",
+    "facts": {
+      "a": "...",
+      "b": "..."
+    }
+  },
+  {
+    "name": "undefined_alias_value",
+    "text": "a: *x\n",
+    "error": "a: anchors and aliases aren't allowed"
+  },
+  {
+    "name": "undefined_alias_nested",
+    "text": "a:\n  b:\n    c: *x\n",
+    "error": "a.b.c: anchors and aliases aren't allowed"
+  },
+  {
+    "name": "undefined_alias_key",
+    "text": "a:\n  *x : b\n",
+    "error": "a: anchors and aliases aren't allowed"
+  },
+  {
+    "name": "undefined_alias_top",
+    "text": "*x\n",
+    "error": "anchors and aliases aren't allowed"
+  },
+  {
+    "name": "defined_alias",
+    "text": "a: &x b\nc: *x\n",
+    "error": "a: anchors and aliases aren't allowed"
+  },
+  {
+    "name": "hash_after_double_quote",
+    "text": "a: \"z\"#\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "hash_after_single_quote",
+    "text": "a: 'z'# c\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "hash_after_quoted_key",
+    "text": "a:\n  \"b\"#: c\n",
+    "error": "invalid YAML"
+  },
+  {
+    "name": "hash_in_plain_value",
+    "text": "a: z#\nb: x#y\n",
+    "facts": {
+      "a": "z#",
+      "b": "x#y"
+    }
+  },
+  {
+    "name": "comment_after_quote",
+    "text": "a: \"z\" # c\nb: 'y' #\n",
+    "facts": {
+      "a": "z",
+      "b": "y"
+    }
+  },
+  {
+    "name": "literal_block",
+    "text": "a: |\n  x\n",
+    "error": "a: block scalars aren't allowed"
+  },
+  {
+    "name": "folded_block_one_line",
+    "text": "a: >\n  x\n",
+    "error": "a: block scalars aren't allowed"
+  },
+  {
+    "name": "block_scalar_key",
+    "text": "? |\n  x\n: y\n",
+    "error": "block scalars aren't allowed"
+  },
+  {
+    "name": "block_scalar_after_tag",
+    "text": "a: !!str |\n  x\n",
+    "error": "a: tags aren't allowed"
+  },
+  {
+    "name": "plain_spans_lines",
+    "text": "a: b\n  c\n",
+    "error": "a: values that span lines aren't allowed"
+  },
+  {
+    "name": "single_quoted_spans_lines",
+    "text": "a: 'p\n\n  q'\n",
+    "error": "a: values that span lines aren't allowed"
+  },
+  {
+    "name": "double_quoted_spans_lines",
+    "text": "a: \"x\\\n  y\"\n",
+    "error": "a: values that span lines aren't allowed"
+  },
+  {
+    "name": "key_spans_lines",
+    "text": "a:\n  ? b\n    c\n  : d\n",
+    "error": "a: values that span lines aren't allowed"
+  },
+  {
+    "name": "value_on_next_line",
+    "text": "a:\n  b\n",
+    "facts": {
+      "a": "b"
+    }
+  },
+  {
+    "name": "explicit_key",
+    "text": "? a\n: b\n",
+    "facts": {
+      "a": "b"
+    }
+  },
+  {
+    "name": "flow_mapping_value",
+    "text": "a: {b: c}\n",
+    "error": "a: flow mappings aren't allowed"
+  },
+  {
+    "name": "empty_flow_mapping",
+    "text": "a: {}\n",
+    "error": "a: flow mappings aren't allowed"
+  },
+  {
+    "name": "flow_mapping_top",
+    "text": "{a: b}\n",
+    "error": "flow mappings aren't allowed"
+  },
+  {
+    "name": "flow_mapping_key",
+    "text": "a:\n  ? {b: c}\n  : d\n",
+    "error": "a: flow mappings aren't allowed"
+  },
+  {
+    "name": "flow_mapping_anchor",
+    "text": "a: &x {b: c}\n",
+    "error": "a: anchors and aliases aren't allowed"
+  },
+  {
+    "name": "flow_mapping_tag",
+    "text": "a: !!map {b: c}\n",
+    "error": "a: tags aren't allowed"
+  },
+  {
+    "name": "flow_mapping_spanning_lines",
+    "text": "a: {b: c,\n  d: e}\n",
+    "error": "a: flow mappings aren't allowed"
+  },
+  {
+    "name": "flow_list",
+    "text": "a: [b]\n",
+    "error": "a: lists aren't allowed"
+  }
+]

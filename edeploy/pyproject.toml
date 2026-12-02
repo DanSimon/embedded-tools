@@ -1,0 +1,55 @@
+[project]
+name = "edeploy"
+version = "0.1.0"
+description = "Build a Rust firmware for a board spec, and flash it to a bench board under a probectl lease"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [{ name = "Dan Simon", email = "287961+DanSimon@users.noreply.github.com" }]
+keywords = ["embedded", "firmware", "deploy", "probe-rs", "cargo", "board"]
+dependencies = [
+    "click>=8.5.1",
+    "rich>=15.0.0",
+    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Embedded Systems",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/DanSimon/embedded-tools/tree/master/edeploy"
+Repository = "https://github.com/DanSimon/embedded-tools"
+Changelog = "https://github.com/DanSimon/embedded-tools/blob/master/CHANGELOG.md"
+Issues = "https://github.com/DanSimon/embedded-tools/issues"
+
+[project.scripts]
+edeploy = "edeploy.cli:main"
+
+[tool.uv.sources]
+probectl = { workspace = true }
+boardspec = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# probectl and boardspec are direct references to this repository at the release tag, so an install from git never
+# looks the names up on PyPI. Inside the workspace, `tool.uv.sources` uses the local packages instead.
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]

@@ -1,0 +1,5 @@
+# No composition at all.
+board:
+  product: plain
+chip:
+  model: nrf52840

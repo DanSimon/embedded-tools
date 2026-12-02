@@ -1,0 +1,10 @@
+board:
+  product: nice_nano_bmp390
+  profile: nice_nano_bmp390
+chip:
+  mfg: nordic
+  series: nrf52
+  model: nrf52840
+bmp:
+  model: bmp390
+  addr: 0x77

@@ -1,0 +1,20 @@
+[package]
+name = "boardspec-macros"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+description = "Macros that put a board spec's facts into Rust code, for crates whose build.rs runs boardspec::build"
+authors = ["Dan Simon <287961+DanSimon@users.noreply.github.com>"]
+repository = "https://github.com/DanSimon/embedded-tools"
+homepage = "https://github.com/DanSimon/embedded-tools/tree/master/boardspec-macros"
+readme = "README.md"
+keywords = ["embedded", "board", "proc-macro", "hardware"]
+categories = ["embedded", "development-tools::procedural-macro-helpers"]
+# Released as tags of the GitHub repository only.
+publish = false
+# The fixture is its own package, built by tests/fixture.rs.
+exclude = ["tests/fixture"]
+
+[lib]
+proc-macro = true

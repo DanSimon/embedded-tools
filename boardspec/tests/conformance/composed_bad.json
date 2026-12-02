@@ -1,0 +1,16 @@
+{
+  "cycle": "extends blocks/a: extends blocks/b: extends blocks/a: cycle: board -> blocks/a -> blocks/b -> blocks/a",
+  "self": "include board: cycle: board -> board",
+  "missing": "extends chips/nope: no such spec",
+  "missing_deep": "include parts/a: extends parts/gone: no such spec",
+  "bad_reference": "extends: invalid reference \"../board\"",
+  "bad_include": "include: invalid reference \"parts//b\"",
+  "mapping": "extends: must be a reference, not a mapping",
+  "empty_include": "include: names no spec",
+  "twice": "include: parts/a is named twice",
+  "extended_twice": "include: parts/a is named twice",
+  "disagree": "include: led.model is ws2812 in parts/a but gpio in parts/b",
+  "clash": "led is a fact in parts/a and a group in board",
+  "error_in_parent": "extends chips/x: chip.model: empty or null value",
+  "deep_mapping": "extends blocks/a: include: lists aren't allowed"
+}

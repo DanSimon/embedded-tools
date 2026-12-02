@@ -1,0 +1,65 @@
+# The uv workspace of the repository's Python packages (pytest-hwi, probectl, boardspec and edeploy), with the
+# development tools and the pytest, ruff and mypy settings for all of them. The root is not a package itself.
+
+[tool.uv.workspace]
+members = ["pytest-hwi", "probectl", "boardspec-py", "edeploy"]
+
+# Listing the members here is what makes a plain `uv sync` at the root install all of them.
+[dependency-groups]
+dev = [
+    "pytest-hwi",
+    "probectl",
+    "boardspec",
+    "edeploy",
+    "mypy>=1.10",
+    "pre-commit>=4",
+    "pytest-xdist>=3",
+    "ruff>=0.6",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[tool.uv.sources]
+pytest-hwi = { workspace = true }
+probectl = { workspace = true }
+boardspec = { workspace = true }
+edeploy = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["pytest-hwi/tests", "probectl/tests", "boardspec-py/tests", "edeploy/tests"]
+addopts = ["-p", "pytester"]
+
+[tool.ruff]
+line-length = 120
+# The root has no requires-python for ruff to take it from.
+target-version = "py311"
+src = [
+    "pytest-hwi/src",
+    "pytest-hwi/tests",
+    "probectl/src",
+    "probectl/tests",
+    "boardspec-py/src",
+    "boardspec-py/tests",
+    "edeploy/src",
+    "edeploy/tests",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "D1"]
+# A magic method means what its protocol says, and the class docstring covers construction.
+ignore = ["E501", "D105", "D107"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test functions, classes and methods aren't public API; test modules and packages still need their docstrings.
+"*/tests/**" = ["D101", "D102", "D103"]
+
+[tool.ruff.format]
+exclude = ["*.md"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["pytest-hwi/src", "probectl/src", "boardspec-py/src", "edeploy/src"]
+
+[[tool.mypy.overrides]]
+module = ["usb", "usb.*", "xdist", "xdist.*"]
+ignore_missing_imports = true

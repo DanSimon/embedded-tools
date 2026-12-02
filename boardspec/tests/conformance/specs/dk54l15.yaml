@@ -1,0 +1,8 @@
+---
+board:
+  product: dk54l15
+  profile: dk54l15
+chip:
+  mfg: nordic
+  series: nrf54
+  model: nrf54l15

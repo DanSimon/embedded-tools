@@ -1,0 +1,49 @@
+[project]
+name = "probectl"
+version = "0.1.0"
+description = "Per-user inventory of debug probes and boards, with leases on probe ports"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [{ name = "Dan Simon", email = "287961+DanSimon@users.noreply.github.com" }]
+keywords = ["debug-probe", "probe-rs", "cmsis-dap", "embedded", "inventory", "lock"]
+dependencies = [
+    "click>=8.5.1",
+    "pyusb>=1.2",
+    "rich>=15.0.0",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Embedded Systems",
+    "Topic :: System :: Hardware",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/DanSimon/embedded-tools/tree/master/probectl"
+Repository = "https://github.com/DanSimon/embedded-tools"
+Changelog = "https://github.com/DanSimon/embedded-tools/blob/master/CHANGELOG.md"
+Issues = "https://github.com/DanSimon/embedded-tools/issues"
+
+[project.scripts]
+probectl = "probectl.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

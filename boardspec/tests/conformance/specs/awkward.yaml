@@ -1,0 +1,20 @@
+# Values a typing YAML loader would change: every one stays the text written here.
+hex: 0x46
+float: 2.0
+on_word: on
+no_word: no
+exp: 1e3
+octal: 0o17
+underscored: 1_000
+quoted: "quoted"
+single: 'single'
+quoted_number: "0x46"
+spaced: Wrist unit, Fanstel BC15M module
+upper-Case_key: P1_13
+pins:  # a comment after a key
+  sda: P0_05
+  scl: P1_09
+a:
+  b:
+    c:
+      d: deep

@@ -1,0 +1,2 @@
+extends: parts/a
+include: parts/a

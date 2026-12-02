@@ -1,0 +1,6 @@
+# A revision: the board it extends, and what changed.
+extends: baro1
+board:
+  profile: baro1_b
+led:
+  data_pin: P1_10

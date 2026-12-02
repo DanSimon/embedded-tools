@@ -1,0 +1,9 @@
+# A module on the chip: adds facts and overrides one of the chip's.
+extends: chips/nrf54l15
+module:
+  mfg: fanstel
+  model: bc15m
+clock:
+  lfclk: ExternalXtal
+power:
+  vdd: 3V3

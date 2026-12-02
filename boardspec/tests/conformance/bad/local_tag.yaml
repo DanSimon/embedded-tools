@@ -1,0 +1,2 @@
+bmp:
+  sda_pin: !pin P0_05

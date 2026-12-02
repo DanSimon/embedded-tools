@@ -1,0 +1,2 @@
+led:
+  model: gpio

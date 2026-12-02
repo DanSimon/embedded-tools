@@ -1,0 +1,47 @@
+# blinky: blinks a board's LED and logs each change, built from the board's spec (see README.md).
+[package]
+name = "blinky"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace, so cargo never looks for one above the example.
+[workspace]
+
+[features]
+default = ["nrf52833"]
+# One per chip, named by the spec's rust.features: embassy-nrf's chip and its time driver. `nfc-pins-as-gpio` frees
+# the NFC antenna pins (P0.09/P0.10 on the nRF52, P1.02/P1.03 on the nRF54L15), which a spec may name for its LED.
+nrf52833 = ["embassy-nrf/nrf52833", "embassy-nrf/time-driver-rtc1", "embassy-nrf/nfc-pins-as-gpio"]
+nrf52840 = ["embassy-nrf/nrf52840", "embassy-nrf/time-driver-rtc1", "embassy-nrf/nfc-pins-as-gpio"]
+nrf54l15 = ["embassy-nrf/nrf54l15-app-s", "embassy-nrf/time-driver-grtc", "embassy-nrf/nfc-pins-as-gpio"]
+
+[dependencies]
+cortex-m = { version = "0.7.7", features = ["inline-asm", "critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+defmt = "1.0.1"
+defmt-rtt = "1.0.0"
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-nrf = { version = "0.11.0", features = ["defmt", "time"] }
+embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime"] }
+panic-probe = { version = "1.0.0", features = ["print-defmt"] }
+# From this repository's working copy. A project elsewhere uses the release tag:
+# boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0" }
+boardspec-macros = { path = "../../boardspec-macros" }
+
+[build-dependencies]
+# From this repository's working copy. A project elsewhere uses the release tag:
+# boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", default-features = false }
+boardspec = { path = "../../boardspec", default-features = false }
+
+[profile.release]
+debug = 2
+lto = true
+opt-level = "s"
+
+[package.metadata.edeploy]
+specs = "specs"
+
+[package.metadata.probectl]
+project = "blinky"

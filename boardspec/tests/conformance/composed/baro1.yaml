@@ -1,0 +1,11 @@
+# Three levels and an include; the board overrides an include's fact.
+extends: modules/bc15m
+include: parts/bmp581 parts/ws2812
+board:
+  product: baro1
+  profile: baro1
+bmp:
+  addr: 0x47
+  sda_pin: P1_15
+led:
+  data_pin: P1_09

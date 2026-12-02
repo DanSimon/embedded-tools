@@ -1,0 +1,18 @@
+board:
+  product: widget5
+  profile: widget5_1
+chip:
+  mfg: nordic
+  series: nrf52
+  model: nrf52833
+rust:
+  target: thumbv7em-none-eabihf
+  features: nrf52833
+bmp:
+  model: bmp581
+  interface: I2C
+  instance: TWISPI1
+  irq: TWISPI1
+  sda_pin: P0_05
+  scl_pin: P1_09
+  addr: 0x46

@@ -1,0 +1,11 @@
+# For bare cargo and rust-analyzer: the default board's target and spec. edeploy passes its own target, and sets both
+# variables, which beat these. For every build: defmt's log level, which a DEFMT_LOG already set beats.
+
+[build]
+target = "thumbv7em-none-eabihf"
+
+[env]
+BOARDSPEC_DIR = { value = "specs", relative = true }
+BOARDSPEC_BOARD = "nrf52833"
+# Without it defmt keeps only error lines, and blinky's on/off lines are info.
+DEFMT_LOG = "info"

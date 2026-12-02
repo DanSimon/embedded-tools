@@ -1,0 +1,2 @@
+bmp:
+  pins: {sda: P0_05, scl: P1_09}
