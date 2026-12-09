@@ -7,6 +7,44 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 
 ## [Unreleased]
 
+### Added
+
+- probectl: a board has a spec, the name of its board spec (at most one, the same for every client), and boards and
+  probes have tags (`board add/set --spec`, `--tag`, `--untag`; `probe add/set --tag`, `--untag`). Listings,
+  `board show`, scan's messages and the JSON show them.
+- probectl: `scan -i` offers a new board the specs whose `probe.chip` is its chip, from `--spec-dir` or
+  `$BOARDSPEC_DIR`, then asks for its tags. `board add` and `board set` refuse a spec for another chip.
+- probectl: `MatchTarget` (a board by spec, tags or both), `ProbeTagTarget` (a whole probe by tags),
+  `Bench.lease_match`, `repo_and_worktree` and `holder_name`.
+- pytest-hwi: `BenchRig(tags=…)` for a board with every tag, alone or with `needs`, and `probe_tags=…` for a whole
+  probe. `rig.spec` is set for any board rig whose board has a spec.
+- edeploy: a build's `tags` and `--tag` limit deploys to boards with those tags.
+
+### Changed
+
+- probectl: opening the inventory upgrades it to revision 3, which adds boards' specs and tags. Each board's spec is
+  taken from its `boardspec=` label; other labels don't become tags. probectl 0.1.0 keeps working on the upgraded
+  inventory: the labels it reads are kept, and a spec set by this version is also written as the board's
+  `boardspec=` label.
+- probectl: probectl depends on the Python boardspec package.
+- probectl, pytest-hwi, edeploy: lease holders record the repo and worktree in place of a project, and "held by"
+  texts name the repo.
+- **Breaking**: pytest-hwi needs rigs and edeploy take boards by their spec in the inventory, with no project label.
+  Without tags, any board whose spec fits can be leased.
+
+### Removed
+
+- **Breaking**: probectl's project labels and project name: `--profile` and `--project` on every command,
+  `$PROBECTL_PROJECT`, `[tool.probectl] project` and `[package.metadata.probectl] project`, and in the API
+  `ProfileTarget`, `ProbeProfileTarget`, `Bench.lease_profile`, `find_project`, `holder_info(project=…)`, and the
+  `profiles` of `Board`, `Probe` and the inventory edits. `Bench.find_boards`, `find_probes` and `available` take a
+  spec, tags or a target in place of a project and label.
+- **Breaking**: pytest-hwi's `BenchRig(project=…, profile=…, probe_profile=…)`; use `tags`, `needs` or
+  `probe_tags`.
+- **Breaking**: edeploy's use of the probectl project name: boards labelled `<project>=<spec>` aren't found unless
+  their spec is set. `edeploy.label` and `Project.name` are gone.
+- **Breaking**: boardspec (Python): `LABEL`.
+
 ## [0.1.0] - 2026-12-01
 
 First public release.

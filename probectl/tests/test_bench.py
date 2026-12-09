@@ -30,7 +30,7 @@ SEL0 = f"1209:0001-0:{SERIAL}"
 SEL1 = f"1209:0001-1:{SERIAL}"
 
 
-def test_lease_profile_gets_board_and_selector(four_port: Bench) -> None:
+def test_lease_match_gets_board_and_selector(four_port: Bench) -> None:
     with four_port.lease_match(spec="nrf54l15dk", holder={"project": "acme"}) as lease:
         assert lease.board is not None and lease.board.name == "dk54-a"
         assert lease.selector == f"1209:0001-1:{SERIAL}"

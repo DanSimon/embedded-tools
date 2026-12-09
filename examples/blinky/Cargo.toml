@@ -42,6 +42,3 @@ opt-level = "s"
 
 [package.metadata.edeploy]
 specs = "specs"
-
-[package.metadata.probectl]
-project = "blinky"

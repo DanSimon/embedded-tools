@@ -7,7 +7,7 @@ to a developer's machine.
 - **Rig selection**: only the tests the machine's rigs can run are selected, from `--hwi-rigs` / `HWI_RIGS` or
   the machine's bench inventory
 - **Bench rigs**: rigs that find their board or probe in the machine's [probectl](../probectl/README.md) inventory,
-  by the project's own profile label
+  by the tags a user gave it
 - **Needs rigs**: rigs that lease any free board whose [board spec](../boardspec/README.md) has the facts they need
   (`needs="bmp.model=bmp581 chip.series=nrf52"`), and read the board's pins and addresses from that spec
 - **Leases**: one session at a time on each rig and each probe port, across every repo, worktree and tool a user
@@ -137,8 +137,8 @@ hwi publish          # sets the hwi and hwi/nrf52833 commit statuses on HEAD
 
 Then require those statuses in the repo's branch protection.
 
-With a bench inventory, a rig can find its board by the project's label instead, and the session leases the board's
-port, so every suite and tool the user runs on the machine shares one lock for it:
+With a bench inventory, a rig can find its board by its tags instead, and the session leases the board's port, so
+every suite and tool the user runs on the machine shares one lock for it:
 
 ```python
 from pytest_hwi import BenchRig
@@ -150,7 +150,7 @@ class Board(BenchRig[Target]):
     def open(self) -> Target:
         return Target(self.selector)
 
-board = rig_fixture(Board("nrf52833", project="acme", profile="nrf52833"))
+board = rig_fixture(Board("nrf52833", tags=["acme_nrf52833"]))   # a board tagged acme_nrf52833
 ```
 
 `pytest hwtests` then runs only the bench rigs the machine has.
@@ -158,7 +158,8 @@ board = rig_fixture(Board("nrf52833", project="acme", profile="nrf52833"))
 A rig can instead say what its board must have, and take any free board whose spec fits:
 
 ```python
-bmp581 = Board("bmp581", project="bmp-drivers", needs="bmp.model=bmp581 chip.series=nrf52")
+bmp581 = Board("bmp581", needs="bmp.model=bmp581 chip.series=nrf52")
+
 # in open(): self.spec["bmp.addr"], self.spec.name
 ```
 
