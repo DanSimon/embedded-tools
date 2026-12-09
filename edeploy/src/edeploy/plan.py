@@ -55,6 +55,8 @@ class BuildPlan:
     """Further arguments for `cargo build`, after edeploy's own."""
     build: str | None = None
     """The name of the project's build this plan is for, or None."""
+    tags: list[str] = field(default_factory=list)
+    """The tags a board must have to be flashed with this plan."""
     post_build: list[str] = field(default_factory=list)
     """The command run on the built ELF (its path appended), or empty for none."""
 

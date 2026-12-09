@@ -1,5 +1,5 @@
-"""The project root and its settings: where edeploy finds them, the specs directory's order, the project name, its
-builds and its post-build command."""
+"""The project root and its settings: where edeploy finds them, the specs directory's order, its builds and its
+post-build command."""
 
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ def test_settings_in_a_cargo_toml(project: Path) -> None:
     assert found.root == project
     assert found.file == project / "Cargo.toml"
     assert found.specs == project / "specs"
-    assert found.name == "blinky"
 
 
 def test_settings_in_a_pyproject_toml(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[tool.edeploy]\nspecs = "boards"\n\n[tool.probectl]\nproject = "fw"\n')
+    (tmp_path / "pyproject.toml").write_text('[tool.edeploy]\nspecs = "boards"\n')
     found = Project.find(tmp_path)
-    assert (found.root, found.specs, found.name) == (tmp_path, tmp_path / "boards", "fw")
+    assert (found.root, found.specs) == (tmp_path, tmp_path / "boards")
 
 
 def test_found_from_a_subdirectory_and_specs_resolve_against_the_root(project: Path) -> None:
@@ -67,7 +66,7 @@ def test_an_empty_table_makes_a_root_without_specs(tmp_path: Path) -> None:
 def test_no_table_makes_the_working_directory_the_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     found = Project.find()
-    assert (found.root, found.file, found.specs, found.name) == (tmp_path, None, None, None)
+    assert (found.root, found.file, found.specs) == (tmp_path, None, None)
 
 
 @pytest.mark.parametrize(
@@ -110,19 +109,6 @@ def test_no_specs_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, val
         Project.find().spec_dir()
 
 
-def test_the_project_name_from_the_variable(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PROBECTL_PROJECT", "other")
-    assert Project.find().name == "other"
-
-
-def test_the_project_name_from_a_file_above_the_root(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[tool.probectl]\nproject = "outer"\n')
-    (tmp_path / "fw").mkdir()
-    (tmp_path / "fw" / "Cargo.toml").write_text('[package.metadata.edeploy]\nspecs = "specs"\n')
-    found = Project.find(tmp_path / "fw")
-    assert (found.root, found.name) == (tmp_path / "fw", "outer")
-
-
 def test_load_spec(project: Path) -> None:
     spec = Project.find().load_spec("nrf52833")
     assert (spec.name, spec.path) == ("nrf52833", project / "specs" / "nrf52833.yaml")
@@ -139,6 +125,7 @@ spec = "nrf52833"
 package = "app"
 bin = "app"
 features = ["epd", "panel,bootloader"]
+tags = ["epd", "erase"]
 cargo-profile = "dev"
 env = { BOOT_CONFIG = "single", BOOT_PUBKEY = "~/keys/dev.pub", OTHER = "$HOME/x" }
 """
@@ -153,6 +140,7 @@ def test_builds_in_a_pyproject_toml(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             name="wrist",
             spec="nrf52833",
             features=("epd", "panel,bootloader"),
+            tags=("epd", "erase"),
             package="app",
             bin="app",
             cargo_profile="dev",
@@ -187,6 +175,8 @@ def test_no_builds(project: Path) -> None:
         ("[package.metadata.edeploy.builds.a]\nspec = 'x'\ncargo-profile = 1\n", "cargo-profile must be text"),
         ("[package.metadata.edeploy.builds.a]\nspec = 'x'\nfeatures = 'y'\n", "features must be a list of text"),
         ("[package.metadata.edeploy.builds.a]\nspec = 'x'\nfeatures = [1]\n", "features must be a list of text"),
+        ("[package.metadata.edeploy.builds.a]\nspec = 'x'\ntags = 'y'\n", "tags must be a list of text"),
+        ("[package.metadata.edeploy.builds.a]\nspec = 'x'\ntags = ['']\n", "tags must be a list of text"),
         ("[package.metadata.edeploy.builds.a]\nspec = 'x'\nenv = ['y']\n", "env must be a table of text"),
         ("[package.metadata.edeploy.builds.a]\nspec = 'x'\nenv = { A = 1 }\n", "env must be a table of text"),
         (

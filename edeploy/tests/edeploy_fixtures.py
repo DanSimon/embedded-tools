@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,6 @@ probe:
 LEAKS = (
     "BOARDSPEC_DIR",
     "BOARDSPEC_BOARD",
-    "PROBECTL_PROJECT",
     "PROBECTL_PORT",
     "PROBECTL_PROBE",
     "PROBECTL_BOARD",
@@ -57,7 +56,7 @@ LEAKS = (
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No machine-wide spec directory, board, project or lease leaks into a test, and probectl's inventory, leases
+    """No machine-wide spec directory, board or lease leaks into a test, and probectl's inventory, leases
     and probe-rs are always temporary fakes: a test never opens the real bench."""
     for name in LEAKS:
         monkeypatch.delenv(name, raising=False)
@@ -75,19 +74,17 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPath
 
 
 def write_settings(root: Path, edeploy: str = "") -> None:
-    """The project's Cargo.toml: package `blinky`, probectl project `blinky`, and `[package.metadata.edeploy]`
-    holding `specs = "specs"` followed by `edeploy` (more keys, then any sub-tables)."""
+    """The project's Cargo.toml: package `blinky` and `[package.metadata.edeploy]` holding `specs = "specs"` followed
+    by `edeploy` (more keys, then any sub-tables)."""
     (root / "Cargo.toml").write_text(
-        '[package]\nname = "blinky"\n\n'
-        '[package.metadata.probectl]\nproject = "blinky"\n\n'
-        f'[package.metadata.edeploy]\nspecs = "specs"\n{edeploy}'
+        f'[package]\nname = "blinky"\n\n[package.metadata.edeploy]\nspecs = "specs"\n{edeploy}'
     )
 
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A firmware project, the working directory: a Cargo.toml naming its specs directory and its probectl project,
-    with the spec `nrf52833`."""
+    """A firmware project, the working directory: a Cargo.toml naming its specs directory, with the spec
+    `nrf52833`."""
     root = tmp_path / "blinky"
     (root / "specs").mkdir(parents=True)
     write_settings(root)
@@ -189,13 +186,14 @@ class FakeBench:
         name: str,
         chip: str,
         at: tuple[str, int] | None = None,
-        labels: dict[str, str] | None = None,
+        spec: str | None = None,
+        tags: Iterable[str] = (),
         description: str = "",
         **target: Any,
     ) -> Board:
-        """Add a board (placed at `at`, with `labels`), and a target on its port that `download` and `run` flash and
-        `attach` reads. `target` sets its fields (`logs`, `locked`, …; see `fake_probe_rs.py`)."""
-        board = self.bench.add_board(name, chip, at=at, profiles=labels or {}, description=description)
+        """Add a board (placed at `at`, with `spec` and `tags`), and a target on its port that `download` and `run`
+        flash and `attach` reads. `target` sets its fields (`logs`, `locked`, …; see `fake_probe_rs.py`)."""
+        board = self.bench.add_board(name, chip, at=at, spec=spec, tags=tags, description=description)
         if at is not None:
             serial = self.bench.inventory.probe(at[0]).selector.rsplit(":", 1)[1]
             self.world["targets"][self.selector(serial, at[1])] = {

@@ -6,7 +6,6 @@ The names exported here are the library's API; submodules are internal.
 from boardspec.spec import (
     BOARD_VAR,
     DIR_VAR,
-    LABEL,
     LoadedSpecs,
     MissingFact,
     Needs,
@@ -21,7 +20,6 @@ from boardspec.spec import (
 __all__ = [
     "BOARD_VAR",
     "DIR_VAR",
-    "LABEL",
     "LoadedSpecs",
     "MissingFact",
     "Needs",

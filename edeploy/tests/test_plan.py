@@ -95,6 +95,7 @@ spec = "nrf52833"
 package = "app"
 bin = "app"
 features = ["epd", "panel,rtt"]
+tags = ["epd"]
 cargo-profile = "dev"
 env = { BOOT_CONFIG = "single" }
 
@@ -120,6 +121,7 @@ def test_a_build(builds: Project, project: Path) -> None:
         "dev",
     )
     assert plan.features == ["nrf52833", "epd", "panel", "rtt"]
+    assert plan.tags == ["epd"]
     assert plan.env == {
         "BOOT_CONFIG": "single",
         "BOARDSPEC_BOARD": "nrf52833",
@@ -140,8 +142,9 @@ def test_the_same_spec_given_is_fine_another_is_an_error(builds: Project) -> Non
 
 
 def test_options_add_features_and_replace_the_rest(builds: Project) -> None:
-    plan = builds.plan("wrist", features=["rtt,log"], profile="release", package="fw", bin="b")
+    plan = builds.plan("wrist", features=["rtt,log"], tags=["clock"], profile="release", package="fw", bin="b")
     assert plan.features == ["nrf52833", "epd", "panel", "rtt", "log"]
+    assert plan.tags == ["clock", "epd"]
     assert (plan.profile, plan.package, plan.bin) == ("release", "fw", "b")
 
 
@@ -152,7 +155,7 @@ def test_a_build_setting_only_its_spec(builds: Project) -> None:
 
 def test_no_build_as_before(builds: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     plan = builds.plan(spec="nrf52833")
-    assert (plan.build, plan.features, plan.package) == (None, ["nrf52833"], None)
+    assert (plan.build, plan.features, plan.package, plan.tags) == (None, ["nrf52833"], None, [])
     assert "BOOT_CONFIG" not in plan.env
     assert plan.post_build == ["sign"]
     monkeypatch.setenv("BOARDSPEC_BOARD", "nrf52840")

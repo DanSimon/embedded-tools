@@ -53,7 +53,7 @@ class Rig(ABC, Generic[T]):
 
     Subclasses implement `detect` and `open`, and can override `setup` and `close`. For bench hardware
     (probectl), they can also override `resources`, `available`, `unavailable_reason`, `leased`, `verify` and `where`;
-    `BenchRig` does that for a board or probe found by its project profile or its spec's facts.
+    `BenchRig` does that for a board or probe found by its spec's facts and its tags.
     The constructor runs on import (including `--collect-only` and CI), so it must not touch hardware.
     """
 

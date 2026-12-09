@@ -282,10 +282,10 @@ class Board(BenchRig):
         return self
 
 
-n1 = rig_fixture(Board("n1", project="acme", profile="nrf54l15"))
-n2 = rig_fixture(Board("n2", project="acme", profile="nrf54l15"))
-dut = rig_fixture(Board("dut", project="esp32-swd", probe_profile="dut"))
-other = rig_fixture(Board("other", project="acme", profile="nrf52833"))
+n1 = rig_fixture(Board("n1", tags={"nrf54l15"}))
+n2 = rig_fixture(Board("n2", tags={"nrf54l15"}))
+dut = rig_fixture(Board("dut", probe_tags={"dut"}))
+other = rig_fixture(Board("other", tags={"nrf52833"}))
 """
 
 BENCH_TESTS = """
@@ -313,14 +313,14 @@ def test_other(other):
 
 @pytest.fixture
 def inventory(world: World) -> Iterator[Inventory]:
-    """Two probes on USB: swd4 (esp32-swd's `dut`) with dk54-a on port 1, and swd5 with dk52-a on port 0."""
+    """Two probes on USB: swd4 (tagged dut) with dk54-a on port 1, and swd5 with dk52-a on port 0."""
     world.probe("SER1", [0, 1, 2, 3])
     world.probe("SER2", [0, 1])
     bench = Inventory.open()
-    bench.inventory.add_probe("swd4", "1209:0001:SER1", ports=4, profiles={"esp32-swd": "dut"})
+    bench.inventory.add_probe("swd4", "1209:0001:SER1", ports=4, tags={"dut"})
     bench.inventory.add_probe("swd5", "1209:0001:SER2", ports=2)
-    bench.add_board("dk54-a", "nRF54L15", at=("swd4", 1), profiles={"acme": "nrf54l15"})
-    bench.add_board("dk52-a", "nRF52833_xxAA", at=("swd5", 0), profiles={"acme": "nrf52833"})
+    bench.add_board("dk54-a", "nRF54L15", at=("swd4", 1), tags={"nrf54l15"})
+    bench.add_board("dk52-a", "nRF52833_xxAA", at=("swd5", 0), tags={"nrf52833"})
     yield bench
     bench.close()
 

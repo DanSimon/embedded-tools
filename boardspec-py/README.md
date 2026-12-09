@@ -46,8 +46,7 @@ Needs.parse("chip.series=nrf54 bmp.model=bmp581").fitting(specs)
 - `Needs`: facts a spec must have, from `PATH=VALUE` text or a mapping; `satisfied_by`, `fitting`
 - `unmet_text`: why no spec of a directory satisfies a need, for messages
 - `SpecError` (a file that doesn't load), `MissingFact` (a `KeyError`), `NeedsError` (bad need text)
-- `spec_dir()`: the directory in `BOARDSPEC_DIR`; `DIR_VAR`, `BOARD_VAR` (`BOARDSPEC_BOARD`) and `LABEL`
-  (`boardspec`, the inventory label naming a board's spec)
+- `spec_dir()`: the directory in `BOARDSPEC_DIR`; `DIR_VAR` and `BOARD_VAR` (`BOARDSPEC_BOARD`)
 
 ## API and compatibility
 
