@@ -161,15 +161,15 @@ def test_any_board_identity_is_its_boards_and_what(specs_bench: Bench) -> None:
         assert [p.board.name for p in lease.picks.values() if p.board] == ["dk54-a", "dk54-b"]
 
 
-def test_any_board_mixes_with_label_pools(specs_bench: Bench) -> None:
-    """A board found by label and by list is one lock: in one lease the two pools get a board each, and another
+def test_any_board_mixes_with_match_pools(specs_bench: Bench) -> None:
+    """A board found by spec and by list is one lock: in one lease the two pools get a board each, and another
     lease holding it makes the list pool take its next board."""
-    label = MatchTarget("nrf54l15dk")
+    by_spec = MatchTarget("nrf54l15dk")
     specs = AnyBoardTarget(("dk54-a", "dk54-b"))
-    with specs_bench.lease([label, specs], HOLDER) as lease:
+    with specs_bench.lease([by_spec, specs], HOLDER) as lease:
         assert sorted(lease.names) == ["port/swd4.1", "port/swd4.2"]
         assert [p.board.name for p in lease.picks.values() if p.board] == ["dk54-a", "dk54-b"]
-    with specs_bench.lease([label], HOLDER), specs_bench.lease([specs], HOLDER) as lease:
+    with specs_bench.lease([by_spec], HOLDER), specs_bench.lease([specs], HOLDER) as lease:
         assert lease.board is not None and lease.board.name == "dk54-b"
 
 
