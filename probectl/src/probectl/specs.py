@@ -11,6 +11,7 @@ from pathlib import Path
 
 from boardspec import Spec, SpecError, load_specs, spec_dir
 from probectl.errors import BenchError
+from probectl.inventory import check_spec as check_spec_name
 
 #: The fact that names a spec's probe-rs chip.
 CHIP_FACT = "probe.chip"
@@ -61,8 +62,10 @@ def check_spec(name: str, chip: str, where: SpecDir) -> str | None:
     """Check that the spec `name` can be a `chip` board's.
 
     Returns None when the spec is found and fits, or names no chip, and a warning when it can't be checked (no
-    directory, no such spec, or a spec that fails to load). Raises `BenchError` when it names another chip.
+    directory, no such spec, or a spec that fails to load). Raises `BenchError` when the name isn't a valid spec name,
+    or the spec names another chip.
     """
+    check_spec_name(name)
     if where.path is None:
         return f"can't check spec {name}: {where.why}"
     if not (where.path / f"{name}.yaml").is_file():

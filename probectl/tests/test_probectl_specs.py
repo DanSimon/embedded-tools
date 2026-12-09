@@ -88,7 +88,7 @@ def test_spec_can_be_cleared(cli: Cli, four_port: Bench) -> None:
     assert data["spec"] is None
     assert cli("board", "show", "dk52-a")[0] == 0
     code, _, err = cli("board", "set", "dk52-a", "--spec", "has space")
-    assert code == 1 and "invalid spec name" in err
+    assert code == 1 and "invalid spec name" in err and "stored it anyway" not in err
 
 
 def test_tags_on_boards_and_probes(cli: Cli, four_port: Bench) -> None:
@@ -157,9 +157,10 @@ def test_scan_typed_spec_is_checked(
     cli: Cli, four_port: Bench, world: World, specs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A typed name that isn't offered is checked as `board set --spec` checks it: refused and asked again if it's
-    for another chip, taken with a warning if it can't be found."""
-    out = _scan_new_board(cli, world, monkeypatch, "dk52\nelsewhere\n\n")
+    for another chip or not a valid name, taken with a warning if it can't be found."""
+    out = _scan_new_board(cli, world, monkeypatch, "dk52\nhas space\nelsewhere\n\n")
     assert "spec dk52 is for a nRF52833_xxAA, not a nRF54L15" in out
+    assert "invalid spec name 'has space'" in out
     assert f"Warning: no spec elsewhere in {specs}: can't check it" in out
     assert _board("nrf54l15-1")[0] == "elsewhere"
 
