@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -55,16 +56,44 @@ def describe_holder(holder: Holder | None) -> str:
     return ", ".join(parts)
 
 
-def holder_info(
-    *, project: str | None = None, purpose: str | None = None, repo: str | None = None, worktree: str | None = None
-) -> Holder:
+def holder_info(*, purpose: str | None = None, repo: str | None = None, worktree: str | None = None) -> Holder:
     """Return what a client records about itself in the locks it holds. Empty fields are left out."""
     info: Holder = {"pid": os.getpid(), "host": socket.gethostname()}
-    for key, value in (("project", project), ("purpose", purpose), ("repo", repo), ("worktree", worktree)):
+    for key, value in (("purpose", purpose), ("repo", repo), ("worktree", worktree)):
         if value:
             info[key] = value
     info["started"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     return info
+
+
+def _git(cwd: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def repo_and_worktree(start: Path | None = None) -> tuple[str, str]:
+    """Return the repo and the worktree that `start` (default the current directory) is in, as holders record them.
+
+    The worktree is the git worktree's top folder, and the repo the folder of its common git directory, so every
+    worktree of a repo records the same repo. Outside git, both are `start`.
+    """
+    here = start or Path.cwd()
+    worktree = _git(here, "rev-parse", "--show-toplevel") or str(here)
+    common = _git(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return (str(Path(common).parent) if common else worktree), worktree
+
+
+def holder_name(holder: Holder) -> str | None:
+    """Name who holds a lock in a few words: the folder name of the holder's repo (or the project an older client
+    recorded), or None if it recorded neither."""
+    if holder.get("repo"):
+        return Path(str(holder["repo"])).name
+    return str(holder["project"]) if holder.get("project") else None
 
 
 class Busy(BenchError):

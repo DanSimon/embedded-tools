@@ -28,16 +28,19 @@ the pins.
 ## Running it
 
 From this folder, in a checkout of this repository, with the board on a probe in [probectl](../../probectl/README.md)'s
-inventory. First label the board for the spec, which says its wiring is the spec's (`blinky` is the project name this
-example's `Cargo.toml` gives probectl):
+inventory. First give the board its spec, which says its wiring is the spec's:
 
 ```
-uv run probectl board set nrf52833-3 --profile blinky=nrf52833
+uv run probectl board set nrf52833-3 --spec nrf52833 --spec-dir specs
 uv run edeploy deploy --spec nrf52833
 ```
 
 edeploy builds for the spec, leases the board, flashes it and shows its logs until Ctrl-C: `blinky started`, then
 `on` and `off` every half second.
+
+A board has one spec, shared by every project on the machine, so give it this example's spec only if it has none. A
+board that already has a spec keeps it: make this example a spec with that name, as [Another board](#another-board)
+says, and deploy with `--spec <its spec's name>`.
 
 `uv run edeploy build --spec nrf54l15` only builds. A bare `cargo build` builds for `nrf52833`, the default in
 `.cargo/config.toml`.
@@ -48,7 +51,7 @@ A WS2812 shows a dim blue when on.
 
 1. Copy the spec of the same chip to `specs/<name>.yaml`, and change its pins, PWM instance and description (the facts
    are in [`blinky.schema.yaml`](blinky.schema.yaml))
-2. Label the board: `uv run probectl board set <board> --profile blinky=<name>`
+2. Give the board the spec: `uv run probectl board set <board> --spec <name> --spec-dir specs`
 3. `uv run edeploy deploy --spec <name>`
 
 Another chip of these families also needs a feature in `Cargo.toml` turning on embassy-nrf's chip (and its name in

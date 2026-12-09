@@ -15,7 +15,7 @@ projects that target multiple hardware versions. This repository holds six packa
   facts (pins, peripherals, values) into firmware code
 - [boardspec for Python](boardspec-py/README.md) (`boardspec-py/`): the Python reader of the same board specs
 - [edeploy](edeploy/README.md) (`edeploy/`): builds a Rust firmware for a board spec with cargo, picks a bench
-  board labelled for that spec in probectl's inventory, leases it, and flashes it and shows its logs with probe-rs
+  board with that spec in probectl's inventory, leases it, and flashes it and shows its logs with probe-rs
 
 [examples/blinky](examples/blinky/README.md) is a firmware built from board specs for three nRF chips, deployed with
 edeploy.

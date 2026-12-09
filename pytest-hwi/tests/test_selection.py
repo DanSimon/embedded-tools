@@ -164,7 +164,7 @@ def test_list_rigs_shows_rig_lock_holder(suite: Bench) -> None:
     from probectl import Locks
 
     with Locks() as other:
-        other.acquire(["rig/p"], {"pid": 4242, "project": "acme", "purpose": "pytest-hwi rigs p"})
+        other.acquire(["rig/p"], {"pid": 4242, "repo": "/src/acme", "purpose": "pytest-hwi rigs p"})
         result = suite.pytester.runpytest("--hwi-rigs", "?")
         assert Locks().status() == [("rig/p", other.holder_of("rig/p"))]
     result.stdout.fnmatch_lines(["  p   *", "*", "      rig lock held by pid 4242 (acme, pytest-hwi rigs p)"])

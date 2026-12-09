@@ -82,6 +82,7 @@ edeploy deploy wrist --features trace
 |-----------------|----------------|----------------------------------------------------------------------------------|
 | `spec`          | text, required | The board spec                                                                   |
 | `features`      | list of text   | Cargo features after the spec's `rust.features` (an item may be comma-separated) |
+| `tags`          | list of text   | probectl tags a board must have to be deployed to, as well as `--tag`'s          |
 | `package`       | text           | cargo's `--package`                                                              |
 | `bin`           | text           | cargo's `--bin`; a package with several bins needs it                            |
 | `cargo-profile` | text           | cargo's `--profile` [default: `release`]                                         |
@@ -94,6 +95,7 @@ With a build named, the options apply on top of it:
 | spec                        | the build's `spec`; a `--spec` naming another is an error (`$BOARDSPEC_BOARD` is ignored) |
 | features                    | the spec's `rust.features`, the build's `features`, then `--features`, without repeats    |
 | package, bin, cargo profile | `--package`, `--bin`, `--profile`, else the build's value                                 |
+| tags                        | the build's `tags`, then `--tag`                                                          |
 | environment                 | inherited, then the build's `env`, then `BOARDSPEC_BOARD` and `BOARDSPEC_DIR`             |
 
 - A value in `env` that starts with `~` has it replaced by the home directory; nothing else is expanded.
@@ -101,7 +103,7 @@ With a build named, the options apply on top of it:
 - Every build is checked when the settings are read, so a typo in one is reported whichever is built. An unknown
   key, a missing `spec` or a value of the wrong type is an error; so is an unknown build name, which lists the
   project's builds
-- The board for `edeploy deploy NAME` is still one labelled `<project>=<spec>`, and its lease names the build
+- The board for `edeploy deploy NAME` is still one with the build's spec, and its lease names the build
 - A Cargo workspace whose root `Cargo.toml` has no `[package]` can keep its builds in a root `pyproject.toml`'s
   `[tool.edeploy]`
 
@@ -142,26 +144,34 @@ edeploy deploy --spec nrf52833
 builds as `edeploy build` does, then flashes a bench board, resets it and shows the firmware's logs (RTT, with defmt
 decoded) until Ctrl-C.
 
-**Only boards labelled for the spec are flashed.** Firmware built for a spec drives that spec's pins, and two boards
-with one chip can be wired differently, so a person says which boards match a spec with the probectl label
-`<project>=<spec>`:
+**Only boards with the build's spec are flashed.** Firmware built for a spec drives that spec's pins, and two boards
+with one chip can be wired differently, so a person says which spec a board is with probectl:
 
 ```
-probectl board set nrf52833-3 --profile blinky=nrf52833
+probectl board set nrf52833-3 --spec nrf52833
 ```
 
-The project is probectl's project name for the working directory (`$PROBECTL_PROJECT`, else `[tool.probectl] project`
-in a `pyproject.toml` or `[package.metadata.probectl] project` in a `Cargo.toml`). The board is, in order:
+A board's spec has one name on the machine, whichever specs directory a build reads, so a project with its own
+specs directory names that kind of board as the bench does. A build's `tags` and `--tag` narrow the boards further,
+to those with every tag (`--tag erasable` for a firmware that erases the chip, say):
 
-1. `--board NAME`: that board. It must carry the label
+```
+probectl board set nrf52833-3 --tag erasable
+```
+
+The board is, in order:
+
+1. `--board NAME`: that board. It must have the spec and the tags
 2. Under a lease the caller holds (`PROBECTL_PORT` is set, as by `probectl run --board NAME -- edeploy deploy …`):
-   the leased board, which must carry the label. edeploy takes no lease of its own
-3. The boards with the label on a present probe: one is used; with several, edeploy asks on a terminal, and
-   elsewhere fails, listing them
+   the leased board, which must have the spec and the tags. edeploy takes no lease of its own
+3. The boards with the spec and the tags on a present probe: one is used; with several, edeploy asks on a terminal,
+   showing each board's spec and tags, and elsewhere fails, listing them
 
 Every board used must also have the spec's `probe.chip` as its recorded chip. The board is chosen before the build,
-so a missing one fails at once, and leased after it, so a build holds no port. A board in use by someone else is an
-error, with exit status 75 and who holds it, unless `--wait`.
+so a missing one fails at once, and leased after it, so a build holds no port. Its lease records the build (or spec)
+and the git repo and worktree, which `probectl status` shows. A board in use by someone else is an error, with exit
+status 75 and who holds it, unless `--wait`.
+
 
 Flashing is one probe-rs command, run under the lease:
 

@@ -14,8 +14,8 @@ Each package has its own folder (`pytest-hwi/`, `probectl/`, `boardspec/`, `boar
 name. The Python
 boardspec package is named `boardspec` and lives in `boardspec-py/`, since `boardspec/` is the crate.
 
-pytest-hwi and edeploy each depend on probectl and on the Python boardspec by direct reference to this repository at
-the release tag:
+pytest-hwi and edeploy each depend on probectl and on the Python boardspec, and probectl on the Python boardspec, by
+direct reference to this repository at the release tag:
 
 ```toml
 dependencies = [
@@ -29,7 +29,7 @@ A bare `probectl` or `boardspec` would make a git install look the name up on Py
 repository, the root's `[tool.uv.sources]` overrides the references with the workspace's own packages, so development
 never uses the tag.
 
-What an install of pytest-hwi or edeploy gets for its dependencies in this repository:
+What an install of pytest-hwi, edeploy or probectl gets for its dependencies in this repository:
 
 - **At a tag**: the dependencies from the same tag, with pip and with uv
 - **At an untagged commit**: uv reads the workspace sources and takes them from the same commit. pip follows the
@@ -40,7 +40,7 @@ What an install of pytest-hwi or edeploy gets for its dependencies in this repos
 and `Cargo.toml` show the git dependency at the tag for projects elsewhere.
 
 `pytest-hwi/tests/test_release.py` checks that the six versions match (and the crates' in their cargo lock files),
-that the four references name `v<version>`, that the install docs name only that tag and install pytest-hwi from
+that the five references name `v<version>`, that the install docs name only that tag and install pytest-hwi from
 `subdirectory=pytest-hwi`, that the changelog's latest release section is the version's (once there is one), and
 that the license copies in `pytest-hwi/`, `probectl/`, `boardspec/`, `boardspec-macros/`, `boardspec-py/` and
 `edeploy/` match the ones at the root.
@@ -52,8 +52,8 @@ that the license copies in `pytest-hwi/`, `probectl/`, `boardspec/`, `boardspec-
 1. **Bump**, on a branch:
    - `version` in `pytest-hwi/pyproject.toml`, `probectl/pyproject.toml`, `boardspec-py/pyproject.toml`,
      `edeploy/pyproject.toml`, `boardspec/Cargo.toml` and `boardspec-macros/Cargo.toml`
-   - the tag in the dependencies on probectl and boardspec, in `pytest-hwi/pyproject.toml` and
-     `edeploy/pyproject.toml` (`@vA.B.C` → `@vX.Y.Z`)
+   - the tag in the dependencies on probectl and boardspec, in `pytest-hwi/pyproject.toml`,
+     `edeploy/pyproject.toml` and `probectl/pyproject.toml` (`@vA.B.C` → `@vX.Y.Z`)
    - the tag in the install docs and the example's manifest:
 
      ```

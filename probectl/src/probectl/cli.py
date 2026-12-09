@@ -18,14 +18,13 @@ from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
-from probectl.bench import Bench, BoardTarget, Lease, ProbeTarget, ProfileTarget, Target, run_env
+from probectl.bench import Bench, BoardTarget, Lease, MatchTarget, ProbeTarget, Target, run_env
 from probectl.chips import family_of
 from probectl.errors import BenchError
-from probectl.inventory import UNSET, Board, Probe, check_name, parse_port, parse_profile
-from probectl.locks import Busy, Holder, describe_holder, holder_info
+from probectl.inventory import UNSET, Board, Probe, check_name, check_tags, parse_port
+from probectl.locks import Busy, Holder, describe_holder, holder_info, holder_name, repo_and_worktree
 from probectl.paths import db_path
 from probectl.probe_rs import ListedProbe
-from probectl.project import find_project
 from probectl.scan import (
     AddProbe,
     ExistingBoard,
@@ -38,6 +37,7 @@ from probectl.scan import (
     scan,
     suggest_name,
 )
+from probectl.specs import SpecDir, check_spec, fitting
 from probectl.support import unsupported
 
 #: Exit status when a lease is held by someone else (EX_TEMPFAIL).
@@ -73,6 +73,10 @@ def _err(text: str) -> None:
     _console(sys.stderr).print(Text.assemble(("probectl: ", "bold red"), text))
 
 
+def _warn(text: str) -> None:
+    _console(sys.stderr).print(Text.assemble(("probectl: warning: ", "yellow"), text))
+
+
 def _emit_json(data: Any) -> None:
     click.echo(json.dumps(data, indent=2))
 
@@ -81,8 +85,8 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("s" if n != 1 else "")
 
 
-def _labels(profiles: dict[str, str]) -> str:
-    return " ".join(f"{p}={label}" for p, label in profiles.items())
+def _tags(tags: frozenset[str]) -> str:
+    return " ".join(sorted(tags))
 
 
 def _dim(text: str) -> Text:
@@ -97,8 +101,9 @@ def _holder_short(holder: Holder | None) -> str:
     if not holder:
         return "held"
     who = f"pid {holder.get('pid', '?')}"
-    if holder.get("project"):
-        who += f" ({holder['project']})"
+    name = holder_name(holder)
+    if name:
+        who += f" ({name})"
     return f"held by {who}"
 
 
@@ -127,7 +132,7 @@ def _probe_json(probe: Probe) -> dict[str, Any]:
         "ports": probe.ports,
         "manual": probe.manual,
         "description": probe.description,
-        "profiles": probe.profiles,
+        "tags": sorted(probe.tags),
     }
 
 
@@ -141,7 +146,8 @@ def _board_json(board: Board) -> dict[str, Any]:
         "flash_kb": board.flash_kb,
         "device_id": board.device_id,
         "description": board.description,
-        "profiles": board.profiles,
+        "spec": board.spec,
+        "tags": sorted(board.tags),
         "placement": None
         if placement is None
         else {
@@ -192,10 +198,6 @@ def _int_or_clear(text: str | None) -> Any:
     return _int(text) if text else None
 
 
-def _profiles(items: Sequence[str] | None) -> dict[str, str]:
-    return dict(parse_profile(item) for item in items or ())
-
-
 def _port(text: str, bench: Bench) -> tuple[str, int]:
     name, port = parse_port(text)
     if port is None:
@@ -206,17 +208,25 @@ def _port(text: str, bench: Bench) -> tuple[str, int]:
     return name, port
 
 
-def _holder(purpose: str, project: str | None = None) -> Holder:
-    return holder_info(project=find_project(project), purpose=purpose, worktree=os.getcwd())
+def _holder(purpose: str) -> Holder:
+    repo, worktree = repo_and_worktree()
+    return holder_info(purpose=purpose, repo=repo, worktree=worktree)
+
+
+def _check_spec(spec: str, chip: str, spec_dir: str | None) -> None:
+    """Refuse `spec` for a `chip` board if it names another chip, and warn if it can't be checked."""
+    warning = check_spec(spec, chip, SpecDir.find(spec_dir))
+    if warning:
+        _warn(f"{warning}; stored it anyway")
 
 
 json_option = click.option("--json", "as_json", is_flag=True, help="Print JSON instead of text.")
-profile_option = click.option(
-    "--profile",
-    "profile",
-    multiple=True,
-    metavar="PROJECT=LABEL",
-    help="A project's label for it; PROJECT= removes one. Repeatable.",
+tag_option = click.option("--tag", "tags", multiple=True, metavar="TAG", help="Add this tag. Repeatable.")
+untag_option = click.option(
+    "--untag", "untags", multiple=True, metavar="TAG", help="Remove this tag, if it has it. Repeatable."
+)
+spec_dir_option = click.option(
+    "--spec-dir", type=click.Path(file_okay=False), help="Where specs are (default: $BOARDSPEC_DIR)."
 )
 
 
@@ -299,7 +309,7 @@ def probe_list(bench: Bench, show_all: bool, as_json: bool) -> int:
         if unplaced:
             table = _grid()
             for b in unplaced:
-                table.add_row(Text(b.name, style="bold"), b.chip, _labels(b.profiles), _dim(b.description))
+                table.add_row(Text(b.name, style="bold"), b.chip, _or_dash(b.spec), _tags(b.tags), _dim(b.description))
             _show(_indented(table))
     elif unplaced:
         _say(f"{_plural(len(unplaced), 'unplaced board')} (--all lists them, as does `probectl board list`).")
@@ -315,8 +325,8 @@ def _probe_heading(bench: Bench, p: Probe) -> None:
     ]
     if p.manual:
         parts.append(", manual")
-    if p.profiles:
-        parts.append(f"  {_labels(p.profiles)}")
+    if p.tags:
+        parts.append(f"  tags {_tags(p.tags)}")
     if p.description:
         parts.append((f"  # {p.description}", "dim"))
     _say(*parts)
@@ -326,16 +336,23 @@ def _ports_table(bench: Bench, p: Probe, held: dict[str, Holder | None], *, head
     table = _grid()
     if header:
         table = Table(box=None, padding=(0, 1), pad_edge=False, header_style="bold")
-        for column in ("Port", "Board", "Chip", "Profiles", "Lease"):
+        for column in ("Port", "Board", "Chip", "Spec", "Tags", "Lease"):
             table.add_column(column)
     for n in range(p.ports):
         board = bench.inventory.board_at(p.name, n)
         lock = f"port/{p.port_name(n)}"
         state = Text(_holder_short(held[lock]), style="yellow") if lock in held else Text("")
         if board is None:
-            table.add_row(p.port_name(n), _dim("-"), "", "", state)
+            table.add_row(p.port_name(n), _dim("-"), "", "", "", state)
         else:
-            table.add_row(p.port_name(n), Text(board.name, style="bold"), board.chip, _labels(board.profiles), state)
+            table.add_row(
+                p.port_name(n),
+                Text(board.name, style="bold"),
+                board.chip,
+                _or_dash(board.spec),
+                _tags(board.tags),
+                state,
+            )
     return table
 
 
@@ -374,7 +391,7 @@ def probe_show(bench: Bench, name: str, as_json: bool) -> int:
     if interfaces:
         fields.add_row("Interfaces", interfaces)
     fields.add_row("Manual", "yes (only used when named)" if p.manual else "no")
-    fields.add_row("Profiles", _or_dash(_labels(p.profiles)))
+    fields.add_row("Tags", _or_dash(_tags(p.tags)))
     fields.add_row("Description", _or_dash(p.description))
     _show(_indented(fields))
     _show(_indented(_ports_table(bench, p, held, header=True)))
@@ -385,9 +402,9 @@ def probe_show(bench: Bench, name: str, as_json: bool) -> int:
 @click.argument("name")
 @click.option("--selector", required=True, help="VID:PID:SERIAL, from `probe-rs list` without any -N.")
 @click.option("--ports", type=int, default=1, show_default=True, help="How many ports (targets) it has.")
-@click.option("--manual", is_flag=True, help="Only use it when named, never by profile.")
+@click.option("--manual", is_flag=True, help="Only use it when named, never by tag.")
 @click.option("--description", default="")
-@profile_option
+@tag_option
 @json_option
 @with_bench()
 def probe_add(
@@ -397,13 +414,11 @@ def probe_add(
     ports: int,
     manual: bool,
     description: str,
-    profile: tuple[str, ...],
+    tags: tuple[str, ...],
     as_json: bool,
 ) -> int:
     """Add a probe."""
-    p = bench.inventory.add_probe(
-        name, selector, ports=ports, manual=manual, description=description, profiles=_profiles(profile)
-    )
+    p = bench.inventory.add_probe(name, selector, ports=ports, manual=manual, description=description, tags=tags)
     if as_json:
         _emit_json(_probe_json(p))
     else:
@@ -417,7 +432,8 @@ def probe_add(
 @click.option("--ports", type=int)
 @click.option("--manual/--no-manual", default=None)
 @click.option("--description")
-@profile_option
+@tag_option
+@untag_option
 @json_option
 @with_bench()
 def probe_set(
@@ -427,7 +443,8 @@ def probe_set(
     ports: int | None,
     manual: bool | None,
     description: str | None,
-    profile: tuple[str, ...],
+    tags: tuple[str, ...],
+    untags: tuple[str, ...],
     as_json: bool,
 ) -> int:
     """Change a probe."""
@@ -437,7 +454,8 @@ def probe_set(
         ports=ports if ports is not None else UNSET,
         manual=manual if manual is not None else UNSET,
         description=description if description is not None else UNSET,
-        profiles=_profiles(profile),
+        add_tags=tags,
+        remove_tags=untags,
     )
     if as_json:
         _emit_json(_probe_json(p))
@@ -481,11 +499,13 @@ def board_list(bench: Bench, as_json: bool) -> int:
         _say(f"No boards in the inventory ({bench.inventory.path}).")
         return 0
     table = Table(box=None, padding=(0, 1), pad_edge=False, header_style="bold")
-    for column in ("Board", "Chip", "Port", "Profiles", "Description"):
+    for column in ("Board", "Chip", "Port", "Spec", "Tags", "Description"):
         table.add_column(column)
     for b in boards:
         port = b.placement.port_name if b.placement else None
-        table.add_row(Text(b.name, style="bold"), b.chip, _or_dash(port), _labels(b.profiles), _dim(b.description))
+        table.add_row(
+            Text(b.name, style="bold"), b.chip, _or_dash(port), _or_dash(b.spec), _tags(b.tags), _dim(b.description)
+        )
     _show(table)
     return 0
 
@@ -516,7 +536,8 @@ def board_show(bench: Bench, name: str, as_json: bool) -> int:
     fields.add_row("DPIDR", _or_dash(f"0x{b.dpidr:08X}" if b.dpidr is not None else None))
     fields.add_row("Device code", _or_dash(_device_code(b)))
     fields.add_row("Flash", _or_dash(f"{b.flash_kb} KB" if b.flash_kb is not None else None))
-    fields.add_row("Profiles", _or_dash(_labels(b.profiles)))
+    fields.add_row("Spec", _or_dash(b.spec))
+    fields.add_row("Tags", _or_dash(_tags(b.tags)))
     fields.add_row("Description", _or_dash(b.description))
     if placement is None or probe is None:
         fields.add_row("Port", _dim("unplaced"))
@@ -552,7 +573,9 @@ def _device_code(board: Board) -> str | None:
 @click.option("--device-id", help="The chip's unique device ID, in hex (scan reads it).")
 @click.option("--at", "at", metavar="PORT", help="Place it on this port (PROBE.N).")
 @click.option("--description", default="")
-@profile_option
+@click.option("--spec", help="Its spec's name: what kind of board it is.")
+@spec_dir_option
+@tag_option
 @json_option
 @with_bench()
 def board_add(
@@ -565,10 +588,17 @@ def board_add(
     device_id: str | None,
     at: str | None,
     description: str,
-    profile: tuple[str, ...],
+    spec: str | None,
+    spec_dir: str | None,
+    tags: tuple[str, ...],
     as_json: bool,
 ) -> int:
-    """Add a board, and place it if --at is given."""
+    """Add a board, and place it if --at is given.
+
+    A spec that names another chip is refused.
+    """
+    if spec:
+        _check_spec(spec, chip, spec_dir)
     b = bench.add_board(
         name,
         chip,
@@ -579,7 +609,8 @@ def board_add(
         flash_kb=flash_kb,
         device_id=device_id,
         description=description,
-        profiles=_profiles(profile),
+        spec=spec or None,
+        tags=tags,
     )
     if as_json:
         _emit_json(_board_json(b))
@@ -597,7 +628,10 @@ def board_add(
 @click.option("--flash-kb", help="Flash size in KB; empty clears it.")
 @click.option("--device-id", help="Device ID in hex; empty clears it.")
 @click.option("--description")
-@profile_option
+@click.option("--spec", help="Its spec's name; empty clears it.")
+@spec_dir_option
+@tag_option
+@untag_option
 @json_option
 @with_bench()
 def board_set(
@@ -609,10 +643,20 @@ def board_set(
     flash_kb: str | None,
     device_id: str | None,
     description: str | None,
-    profile: tuple[str, ...],
+    spec: str | None,
+    spec_dir: str | None,
+    tags: tuple[str, ...],
+    untags: tuple[str, ...],
     as_json: bool,
 ) -> int:
-    """Change a board (not its name or placement)."""
+    """Change a board (not its name or placement).
+
+    A spec that names another chip than the board's is refused.
+    """
+    current = bench.inventory.board(name)
+    new_spec = current.spec if spec is None else spec
+    if new_spec and (spec or chip):
+        _check_spec(new_spec, chip or current.chip, spec_dir)
     b = bench.inventory.set_board(
         name,
         chip=chip if chip is not None else UNSET,
@@ -621,7 +665,9 @@ def board_set(
         flash_kb=_int_or_clear(flash_kb),
         device_id=(device_id or None) if device_id is not None else UNSET,
         description=description if description is not None else UNSET,
-        profiles=_profiles(profile),
+        spec=(spec or None) if spec is not None else UNSET,
+        add_tags=tags,
+        remove_tags=untags,
     )
     if as_json:
         _emit_json(_board_json(b))
@@ -636,7 +682,7 @@ def board_set(
 @json_option
 @with_bench()
 def board_rename(bench: Bench, name: str, new: str, as_json: bool) -> int:
-    """Rename a board, keeping its fields, labels and placement."""
+    """Rename a board, keeping its fields, tags and placement."""
     b = bench.rename_board(name, new, holder=_holder("probectl board rename"))
     if as_json:
         _emit_json(_board_json(b))
@@ -730,7 +776,61 @@ def _ask_chip(found: Found) -> str:
     return pick
 
 
-def _identify_prompt(bench: Bench) -> Identify:
+#: The answer to the spec question that means "no spec", when there's a default.
+NO_SPEC = "-"
+
+
+def _ask_spec(chip: str, where: SpecDir) -> str | None:
+    """Ask for a new `chip` board's spec, offering the specs in `where` that fit the chip. None means no spec."""
+    assert where.path is not None
+    try:
+        found = fitting(where.path, chip)
+    except BenchError as e:
+        _say(f"  Can't offer specs: {e}")
+        found = None
+    if found is not None and found.skipped:
+        _say(f"  Skipped specs that don't load: {'; '.join(e.brief() for e in found.skipped)}")
+    offered = found.specs if found is not None else ()
+    if offered:
+        table = _grid()
+        for i, spec in enumerate(offered, 1):
+            table.add_row(f"{i})", Text(spec.name, style="bold"), _dim(spec.get("board.description") or ""))
+        _show(_indented(table, 4))
+    elif found is not None:
+        _say(f"  No spec in {where.path} is for a {chip}.")
+    default = "1" if len(offered) == 1 else ""
+    none = f"{NO_SPEC} for none" if default else "empty for none"
+    prompt = f"  Spec (number, name, or {none})" if offered else f"  Spec (name, or {none})"
+    while True:
+        pick = _ask(prompt, default)
+        if not pick or pick == NO_SPEC:
+            return None
+        if pick.isdigit() and 1 <= int(pick) <= len(offered):
+            return offered[int(pick) - 1].name
+        if pick in {spec.name for spec in offered}:
+            return pick
+        try:
+            warning = check_spec(pick, chip, where)
+        except BenchError as e:
+            _say(f"  {e}")
+            continue
+        if warning:
+            _say(f"  Warning: {warning}")
+        return pick
+
+
+def _ask_tags() -> frozenset[str]:
+    while True:
+        try:
+            return check_tags(_ask("  Tags (space-separated, empty for none)").split())
+        except BenchError as e:
+            _say(f"  {e}")
+
+
+def _identify_prompt(bench: Bench, where: SpecDir, unoffered: list[str]) -> Identify:
+    """The scan prompt for an unknown board. A new board asked no spec question (no specs directory) is added to
+    `unoffered`."""
+
     def identify(found: Found, candidates: list[Board]) -> NewBoard | ExistingBoard | None:
         _say((found.port_name, "bold"), f": unknown board ({', '.join(describe_chip(found))})")
         if found.recorded is not None:
@@ -746,8 +846,10 @@ def _identify_prompt(bench: Bench) -> Identify:
                         continue
                     table = _grid()
                     for i, b in enumerate(candidates, 1):
-                        where = b.placement.port_name if b.placement else "unplaced"
-                        table.add_row(f"{i})", Text(b.name, style="bold"), b.chip, where, _labels(b.profiles))
+                        port = b.placement.port_name if b.placement else "unplaced"
+                        table.add_row(
+                            f"{i})", Text(b.name, style="bold"), b.chip, port, _or_dash(b.spec), _tags(b.tags)
+                        )
                     _show(_indented(table, 4))
                     pick = _ask("  Which board (number or name)", "1")
                     if pick.isdigit() and 1 <= int(pick) <= len(candidates):
@@ -763,13 +865,10 @@ def _identify_prompt(bench: Bench) -> Identify:
                         continue
                     name = _ask_name("board", suggest_name(chip, (b.name for b in bench.boards())), bench)
                     description = _ask("  Description")
-                    labels = _ask("  Profiles (PROJECT=LABEL, space-separated)")
-                    try:
-                        profiles = _profiles(labels.split())
-                    except BenchError as e:
-                        _say(f"  {e}")
-                        continue
-                    return NewBoard(name, chip, description, profiles)
+                    spec = _ask_spec(chip, where) if where.path is not None else None
+                    if where.path is None:
+                        unoffered.append(name)
+                    return NewBoard(name, chip, description, spec, _ask_tags())
         except _Skip:
             return None
 
@@ -840,13 +939,21 @@ OUTCOME_STYLES = {
 @click.option("--dry-run", is_flag=True, help="Report what would change, and change nothing.")
 @click.option("--clear-empty", is_flag=True, help="Unplace boards recorded on ports where nothing answers.")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON instead of text (never asks).")
+@spec_dir_option
 @with_bench()
 def scan_cmd(
-    bench: Bench, ports: tuple[str, ...], interactive: bool | None, dry_run: bool, clear_empty: bool, as_json: bool
+    bench: Bench,
+    ports: tuple[str, ...],
+    interactive: bool | None,
+    dry_run: bool,
+    clear_empty: bool,
+    as_json: bool,
+    spec_dir: str | None,
 ) -> int:
     """Attach on each free port and bring the inventory up to date.
 
-    Scans every port of every declared probe that's on USB, or just the given ones.
+    Scans every port of every declared probe that's on USB, or just the given ones. A new board's spec is asked
+    for from the specs that fit its chip.
     """
     if as_json and interactive:
         raise click.UsageError("--json can't ask questions: drop -i")
@@ -854,15 +961,19 @@ def scan_cmd(
         interactive = sys.stdin.isatty() and not as_json
     if dry_run:
         interactive = False
+    where = SpecDir.find(spec_dir)
+    unoffered: list[str] = []
     report = scan(
         bench,
         ports,
-        identify=_identify_prompt(bench) if interactive else None,
+        identify=_identify_prompt(bench, where, unoffered) if interactive else None,
         add_probe=_add_probe_prompt(bench) if interactive else None,
         dry_run=dry_run,
         clear_empty=clear_empty,
         holder=_holder("probectl scan"),
     )
+    if unoffered:
+        report.warnings.append(f"specs weren't offered for {', '.join(unoffered)}: {where.why}")
     code = _scan_status(report, dry_run)
     if as_json:
         _emit_json(_scan_json(report, dry_run))
@@ -885,6 +996,7 @@ def _port_result_json(r: PortResult) -> dict[str, Any]:
         "outcome": r.outcome,
         "message": r.message,
         "board": r.board,
+        "spec": r.spec,
         "changes": r.changes,
         "locked": r.locked,
     }
@@ -980,46 +1092,40 @@ def status(bench: Bench, as_json: bool) -> int:
 
 
 def target_options(fn: F) -> F:
-    """The TARGET options: exactly one of --profile, --board and --probe, and --project."""
+    """The TARGET options: --spec and --tag, which combine, or --board, or --probe."""
     for decorator in reversed(
         (
-            click.option("--profile", help="Any free board with this profile label (for the project)."),
+            click.option("--spec", help="Any free board with this spec."),
+            click.option(
+                "--tag", "tags", multiple=True, metavar="TAG", help="Any free board with this tag. Repeatable."
+            ),
             click.option("--board", "board_name", help="This board, wherever it's placed."),
             click.option("--probe", "probe_port", metavar="PROBE[.PORT]", help="One port of this probe, or all of it."),
-            click.option(
-                "--project",
-                help="The project (default: $PROBECTL_PROJECT, else [tool.probectl] project in pyproject.toml).",
-            ),
         )
     ):
         fn = decorator(fn)
     return fn
 
 
-def _target(profile: str | None, board_name: str | None, probe_port: str | None, project: str | None) -> Target:
-    if sum(x is not None for x in (profile, board_name, probe_port)) != 1:
-        raise click.UsageError("give exactly one of --profile, --board and --probe")
+def _target(spec: str | None, tags: tuple[str, ...], board_name: str | None, probe_port: str | None) -> Target:
+    match = spec is not None or bool(tags)
+    if sum((match, board_name is not None, probe_port is not None)) != 1:
+        raise click.UsageError("give --spec and --tag (either or both), or --board, or --probe")
     if board_name:
         return BoardTarget(board_name)
     if probe_port:
         name, port = parse_port(probe_port)
         return ProbeTarget(name, port)
-    found = find_project(project)
-    if not found:
-        raise BenchError(
-            "no project: pass --project, set $PROBECTL_PROJECT, or add `[tool.probectl] project` to pyproject.toml"
-        )
-    assert profile is not None
-    return ProfileTarget(found, profile)
+    return MatchTarget(spec or None, check_tags(tags))
 
 
-def _lease(bench: Bench, target: Target, project: str | None, wait: bool, purpose: str) -> Lease:
+def _lease(bench: Bench, target: Target, wait: bool, purpose: str) -> Lease:
     def on_wait(what: str, holders: list[tuple[str, Holder | None]]) -> None:
         who = "; ".join(f"{name}: {describe_holder(h)}" for name, h in holders)
         _err(f"waiting for {what} ({who})")
 
     try:
-        return bench.lease([target], _holder(purpose, project), wait=wait, on_wait=on_wait)
+        return bench.lease([target], _holder(purpose), wait=wait, on_wait=on_wait)
     except Busy as e:
         _err(f"{e}. Pass --wait to wait")
         raise click.exceptions.Exit(EXIT_BUSY) from None
@@ -1047,10 +1153,10 @@ def _run_child(command: list[str], env: dict[str, str]) -> int:
 @with_bench()
 def run(
     bench: Bench,
-    profile: str | None,
+    spec: str | None,
+    tags: tuple[str, ...],
     board_name: str | None,
     probe_port: str | None,
-    project: str | None,
     wait: bool,
     command: tuple[str, ...],
 ) -> int:
@@ -1059,14 +1165,14 @@ def run(
     The command gets PROBE_RS_PROBE (and PROBECTL_*) set; the lease is released when it exits, and probectl exits
     with its status.
     """
-    target = _target(profile, board_name, probe_port, project)
+    target = _target(spec, tags, board_name, probe_port)
     argv = list(command)
     if argv and argv[0] == "--":
         argv = argv[1:]
     if not argv:
         raise click.UsageError("nothing to run: give a command after --")
     purpose = "probectl run: " + shlex.join(argv)
-    with _lease(bench, target, project, wait, purpose[:200]) as lease:
+    with _lease(bench, target, wait, purpose[:200]) as lease:
         return _run_child(argv, run_env(lease.pick(target)))
 
 
@@ -1075,11 +1181,16 @@ def run(
 @click.option("--wait", is_flag=True, help="Wait for a held target, instead of failing.")
 @with_bench()
 def shell(
-    bench: Bench, profile: str | None, board_name: str | None, probe_port: str | None, project: str | None, wait: bool
+    bench: Bench,
+    spec: str | None,
+    tags: tuple[str, ...],
+    board_name: str | None,
+    probe_port: str | None,
+    wait: bool,
 ) -> int:
     """Lease a target and start $SHELL holding it."""
-    target = _target(profile, board_name, probe_port, project)
-    with _lease(bench, target, project, wait, "probectl shell") as lease:
+    target = _target(spec, tags, board_name, probe_port)
+    with _lease(bench, target, wait, "probectl shell") as lease:
         pick = lease.pick(target)
         if pick.board:
             what = pick.board.name
@@ -1095,29 +1206,29 @@ def shell(
 @with_bench(read_only=True)
 def which(
     bench: Bench,
-    profile: str | None,
+    spec: str | None,
+    tags: tuple[str, ...],
     board_name: str | None,
     probe_port: str | None,
-    project: str | None,
     as_json: bool,
 ) -> int:
     """Print a target's selector, without a lease.
 
     Racy: for lookups only.
     """
-    target = _target(profile, board_name, probe_port, project)
+    target = _target(spec, tags, board_name, probe_port)
     found: Board | None = None
-    if isinstance(target, ProfileTarget):
+    if isinstance(target, MatchTarget):
         probes = {p.name: p for p in bench.probes()}
         present = [
             b
-            for b in bench.find_boards(target.project, target.profile)
+            for b in bench.find_boards(target.spec, target.tags)
             if b.placement and bench.is_present(probes[b.placement.probe])
         ]
         if not present:
             if bench.probe_rs_error:
-                raise BenchError(f"can't find a {target.project}={target.profile} board: {bench.probe_rs_error}")
-            raise BenchError(f"no {target.project}={target.profile} board on a probe that's on USB")
+                raise BenchError(f"can't find any {target}: {bench.probe_rs_error}")
+            raise BenchError(f"no {target} on a probe that's on USB")
         found = present[0]
     elif isinstance(target, BoardTarget):
         found = bench.inventory.board(target.name)

@@ -22,9 +22,6 @@ DIR_VAR = "BOARDSPEC_DIR"
 BOARD_VAR = "BOARDSPEC_BOARD"
 """The variable naming the board a firmware build is for, by its spec's name."""
 
-LABEL = "boardspec"
-"""The inventory label key whose value names a board's spec: `boardspec=widget6`."""
-
 EXTENSION = ".yaml"
 """The extension of a spec's file."""
 

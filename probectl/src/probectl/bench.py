@@ -1,4 +1,4 @@
-"""`Bench`: the inventory plus leases. Finding hardware for a project, leasing it, resolving its selector, and
+"""`Bench`: the inventory plus leases. Finding hardware by spec and tags, leasing it, resolving its selector, and
 reading a board's device ID (directly on CMSIS-DAP ports, else through probe-rs)."""
 
 from __future__ import annotations
@@ -20,31 +20,51 @@ from probectl.probe_rs import ListedProbe, ProbeRs, ProbeRsError, device_id_from
 R = TypeVar("R")
 
 
-@dataclass(frozen=True)
-class ProfileTarget:
-    """Any free board labelled `profile` for `project`, on a non-manual probe that's present."""
-
-    project: str
-    profile: str
-
-    def __str__(self) -> str:
-        return f"{self.project} {self.profile} board"
+def _tagged(tags: frozenset[str]) -> str:
+    """` tagged a, b`, or nothing for no tags."""
+    return f" tagged {', '.join(sorted(tags))}" if tags else ""
 
 
 @dataclass(frozen=True)
-class ProbeProfileTarget:
-    """Any free probe labelled `profile` for `project` (all its ports), that's present and not manual."""
+class MatchTarget:
+    """Any free board with the spec `spec` (when given) and every tag in `tags`, on a non-manual probe that's present.
 
-    project: str
-    profile: str
+    Raises `ValueError` if it names neither a spec nor a tag.
+    """
+
+    spec: str | None = None
+    tags: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tags", frozenset(self.tags))
+        if self.spec is None and not self.tags:
+            raise ValueError("MatchTarget needs a spec, tags or both")
 
     def __str__(self) -> str:
-        return f"{self.project} {self.profile} probe"
+        return f"{self.spec + ' ' if self.spec else ''}board{_tagged(self.tags)}"
+
+
+@dataclass(frozen=True)
+class ProbeTagTarget:
+    """Any free probe (all its ports) with every tag in `tags`, that's present and not manual.
+
+    Raises `ValueError` if `tags` is empty.
+    """
+
+    tags: frozenset[str]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tags", frozenset(self.tags))
+        if not self.tags:
+            raise ValueError("ProbeTagTarget needs at least one tag")
+
+    def __str__(self) -> str:
+        return f"probe{_tagged(self.tags)}"
 
 
 @dataclass(frozen=True)
 class BoardTarget:
-    """The board called `name`, wherever it's placed. Naming it skips the profile check."""
+    """The board called `name`, wherever it's placed, whatever its spec and tags."""
 
     name: str
 
@@ -79,7 +99,7 @@ class AnyBoardTarget:
 
 
 #: Something to lease: a target, or a plain lock name (`rig/nrf52833`).
-Target = ProfileTarget | ProbeProfileTarget | AnyBoardTarget | BoardTarget | ProbeTarget
+Target = MatchTarget | ProbeTagTarget | AnyBoardTarget | BoardTarget | ProbeTarget
 Resource = Target | str
 
 
@@ -224,13 +244,13 @@ class Bench:
         """Every board in the inventory, placed or not."""
         return self.inventory.boards()
 
-    def find_boards(self, project: str, profile: str) -> list[Board]:
-        """Placed boards labelled `profile` for `project`, on non-manual probes. Touches no hardware."""
-        return self.inventory.find_boards(project, profile)
+    def find_boards(self, spec: str | None = None, tags: Iterable[str] = ()) -> list[Board]:
+        """Placed boards on non-manual probes with the spec `spec` (when given) and every tag. Touches no hardware."""
+        return self.inventory.find_boards(spec, tags)
 
-    def find_probes(self, project: str, profile: str) -> list[Probe]:
-        """Non-manual probes labelled `profile` for `project`. Touches no hardware."""
-        return self.inventory.find_probes(project, profile)
+    def find_probes(self, tags: Iterable[str]) -> list[Probe]:
+        """Non-manual probes with every tag in `tags`. Touches no hardware."""
+        return self.inventory.find_probes(tags)
 
     def listed(self, *, refresh: bool = False) -> list[ListedProbe]:
         """What `probe-rs list` shows (cached on this `Bench` until `refresh`).
@@ -259,18 +279,17 @@ class Bench:
         """Whether `probe` is on USB."""
         return bool(self.interfaces(probe, refresh=refresh))
 
-    def available(self, project: str, *, profile: str | None = None, probe_profile: str | None = None) -> bool:
-        """Whether this machine has hardware for `project`: a board (or probe) with the label, on a present probe."""
-        if (profile is None) == (probe_profile is None):
-            raise ValueError("give exactly one of profile and probe_profile")
-        if profile is not None:
-            probes = {p.name: p for p in self.probes()}
-            return any(
-                b.placement is not None and self.is_present(probes[b.placement.probe])
-                for b in self.find_boards(project, profile)
-            )
-        assert probe_profile is not None
-        return any(self.is_present(p) for p in self.find_probes(project, probe_profile))
+    def available(self, target: Target) -> bool:
+        """Whether this machine has hardware for `target`, on a probe that's present, held or not."""
+        if isinstance(target, BoardTarget):
+            placement = self.inventory.board(target.name).placement
+            return placement is not None and self.is_present(self.inventory.probe(placement.probe))
+        if isinstance(target, ProbeTarget):
+            return self.is_present(self.inventory.probe(target.name))
+        try:
+            return bool(self.options(target))
+        except (NotFound, NotPresent):
+            return False
 
     def port_selector(self, probe: Probe, port: int, *, refresh: bool = True) -> str:
         """Resolve the probe-rs selector of `probe` port `port` from `probe-rs list`."""
@@ -344,8 +363,8 @@ class Bench:
         """Lease every target in one pass: fixed locks first (sorted), then one free option per pool.
 
         Equal targets are one pool, and get one pick (`AnyBoardTarget`s are equal when their boards and `what` are).
-        Board pools (by label or board list) get boards of their own, and so do probe pools (by label) probes of their
-        own, but a probe pool and a board pool can share a port, as can pools and named targets.
+        Board pools (by spec, tags or board list) get boards of their own, and so do probe pools (by tags) probes of
+        their own, but a probe pool and a board pool can share a port, as can pools and named targets.
 
         Raises `Busy` (without `wait`), `NotFound` (no such entry, or no candidates), `NotPresent` (no candidate
         is on USB), or `Overlap` (too few boards, or probes, for the pools between them).
@@ -386,7 +405,7 @@ class Bench:
                     if label in pool_of:  # two pools that read alike (same `what`, other boards): keep both
                         label = f"{label} ({len(pools) + 1})"
                     options = self.options(target)
-                    group = "probe" if isinstance(target, ProbeProfileTarget) else "board"
+                    group = "probe" if isinstance(target, ProbeTagTarget) else "board"
                     pools.append(Pool(label, tuple((o.key, o.locks) for o in options), group))
                     pool_of[label] = (target, {o.key: o.pick for o in options})
             locks = Locks(self.locks_dir)
@@ -428,15 +447,15 @@ class Bench:
     def options(self, target: Target) -> list[Option]:
         """The candidates a lease of the pool `target` picks from: each present board (or probe), with its locks.
 
-        Uses the cached `probe-rs list`. Raises `NotFound` (nothing has the label, or no listed board is placed) or
+        Uses the cached `probe-rs list`. Raises `NotFound` (nothing matches, or no listed board is placed) or
         `NotPresent` (no candidate is on USB), as a lease would. Touches no hardware and takes no lock.
         """
         options: list[Option] = []
-        if isinstance(target, ProfileTarget):
-            labelled = self.find_boards(target.project, target.profile)
-            if not labelled:
-                raise NotFound(f"no board labelled {target.project}={target.profile} is placed on a probe")
-            options = self._board_options(labelled, f"{target.project}={target.profile}")
+        if isinstance(target, MatchTarget):
+            matching = self.find_boards(target.spec, target.tags)
+            if not matching:
+                raise NotFound(f"no {target} is placed on a non-manual probe")
+            options = self._board_options(matching, str(target))
         elif isinstance(target, AnyBoardTarget):
             what = f"{target.what} " if target.what else ""
             if not target.boards:
@@ -450,24 +469,22 @@ class Bench:
             ]
             if not placed:
                 raise NotFound(f"no {what}board ({', '.join(target.boards)}) is placed on a non-manual probe")
-            options = self._board_options(placed, target.what)
-        elif isinstance(target, ProbeProfileTarget):
-            labelled_probes = self.find_probes(target.project, target.profile)
-            if not labelled_probes:
-                raise NotFound(f"no probe labelled {target.project}={target.profile}")
-            for probe in labelled_probes:
+            options = self._board_options(placed, f"{what}board")
+        elif isinstance(target, ProbeTagTarget):
+            tagged = self.find_probes(target.tags)
+            if not tagged:
+                raise NotFound(f"no {target} that isn't manual")
+            for probe in tagged:
                 if self.is_present(probe):
                     ports = frozenset(port_lock(probe.name, n) for n in range(probe.ports))
                     options.append(
                         Option(probe.name, ports, Pick(probe, None, None, self.boards_on(probe), _bench=self))
                     )
             if not options:
-                shown = ", ".join(f"{p.name} ({p.selector})" for p in labelled_probes)
+                shown = ", ".join(f"{p.name} ({p.selector})" for p in tagged)
                 if self.probe_rs_error:
-                    raise NotPresent(
-                        f"can't find {target.project}={target.profile} probes ({shown}): {self.probe_rs_error}"
-                    )
-                raise NotPresent(f"no {target.project}={target.profile} probe is on USB: {shown}")
+                    raise NotPresent(f"can't find any {target} ({shown}): {self.probe_rs_error}")
+                raise NotPresent(f"no {target} is on USB: {shown}")
         else:
             raise TypeError(f"not a pool target: {target!r}")
         return options
@@ -475,7 +492,7 @@ class Bench:
     def _board_options(self, boards: list[Board], what: str) -> list[Option]:
         """The options for placed `boards` whose probe is on USB, in the given order; `NotPresent` if none is.
 
-        `what` names the boards in the message (`acme=nrf54l15`), or is empty.
+        `what` names the kind of board in the message (`nrf54l15dk board tagged ci`).
         """
         probes = {p.name: p for p in self.probes()}
         options: list[Option] = []
@@ -487,10 +504,9 @@ class Bench:
                 options.append(Option(board.name, frozenset({board.placement.lock}), pick))
         if not options:
             names = ", ".join(f"{b.name} ({b.placement.port_name})" for b in boards if b.placement)
-            what = f"{what} " if what else ""
             if self.probe_rs_error:
-                raise NotPresent(f"can't find {what}boards ({names}): {self.probe_rs_error}")
-            raise NotPresent(f"no {what}board is on a probe that's on USB: {names}")
+                raise NotPresent(f"can't find any {what} ({names}): {self.probe_rs_error}")
+            raise NotPresent(f"no {what} is on a probe that's on USB: {names}")
         return options
 
     def holder_of(self, name: str) -> Holder | None:
@@ -542,11 +558,17 @@ class Bench:
                 pick.boards = self.boards_on(pick.probe)
         return True
 
-    def lease_profile(
-        self, project: str, profile: str, holder: Holder, *, wait: bool = False, on_wait: OnWait | None = None
+    def lease_match(
+        self,
+        holder: Holder,
+        *,
+        spec: str | None = None,
+        tags: Iterable[str] = (),
+        wait: bool = False,
+        on_wait: OnWait | None = None,
     ) -> Lease:
-        """Lease the first free board labelled `profile` for `project`."""
-        return self.lease([ProfileTarget(project, profile)], holder, wait=wait, on_wait=on_wait)
+        """Lease the first free board with the spec `spec` (when given) and every tag in `tags`."""
+        return self.lease([MatchTarget(spec, frozenset(tags))], holder, wait=wait, on_wait=on_wait)
 
     def lease_board(self, name: str, holder: Holder, *, wait: bool = False, on_wait: OnWait | None = None) -> Lease:
         """Lease the board called `name`, wherever it's placed."""

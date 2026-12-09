@@ -6,7 +6,7 @@ import socket
 from collections.abc import Sequence
 from datetime import datetime
 
-from probectl import Holder
+from probectl import Holder, holder_name
 
 
 def lock_text(name: str) -> str:
@@ -23,7 +23,7 @@ def held_text(holder: Holder | None) -> str:
     host = holder.get("host")
     if host and host != socket.gethostname():
         text += f" on {host}"
-    details = [str(holder[key]) for key in ("project", "purpose") if holder.get(key)]
+    details = [d for d in (holder_name(holder), holder.get("purpose")) if d]
     if details:
         text += f" ({', '.join(details)})"
     since = _since(holder.get("started"))

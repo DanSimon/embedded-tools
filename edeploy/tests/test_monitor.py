@@ -13,7 +13,7 @@ from edeploy_fixtures import Cargo, FakeBench, write_settings
 from probectl import holder_info
 
 CHIP = "nRF52833_xxAA"
-LABEL = {"blinky": "nrf52833"}
+SPEC = "nrf52833"
 SELECTOR = "1209:0001-0:SER4"
 
 
@@ -30,9 +30,9 @@ def no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def one(bench: FakeBench, no_terminal: None) -> FakeBench:
-    """A probe `swd4` with `nrf52833-3` on port 0, labelled blinky=nrf52833, its firmware logging two lines."""
+    """A probe `swd4` with `nrf52833-3` on port 0, with the spec nrf52833, its firmware logging two lines."""
     bench.probe("swd4", "SER4")
-    bench.board("nrf52833-3", CHIP, at=("swd4", 0), labels=LABEL, logs=["INFO  on", "INFO  off"])
+    bench.board("nrf52833-3", CHIP, at=("swd4", 0), spec=SPEC, logs=["INFO  on", "INFO  off"])
     return bench
 
 
@@ -66,13 +66,13 @@ def test_monitor(
 
 
 def test_a_named_board(project: Path, cargo: Cargo, one: FakeBench) -> None:
-    one.board("nrf52833-4", CHIP, at=("swd4", 1), labels=LABEL)
+    one.board("nrf52833-4", CHIP, at=("swd4", 1), spec=SPEC)
     assert main(["monitor", "--spec", "nrf52833", "--board", "nrf52833-4"]) == 0
     assert one.runs()[0]["env"]["PROBECTL_BOARD"] == "nrf52833-4"
 
 
 def test_a_board_in_use(project: Path, cargo: Cargo, one: FakeBench, capfd: pytest.CaptureFixture[str]) -> None:
-    with one.bench.lease_board("nrf52833-3", holder_info(project="example", purpose="hw tests")):
+    with one.bench.lease_board("nrf52833-3", holder_info(purpose="hw tests", repo="/src/example")):
         assert main(["monitor", "--spec", "nrf52833"]) == 75
     err = capfd.readouterr().err
     assert "edeploy: board nrf52833-3 (swd4.0) is in use by pid" in err
@@ -117,7 +117,7 @@ def test_a_failing_attach(
     project: Path, cargo: Cargo, bench: FakeBench, no_terminal: None, capfd: pytest.CaptureFixture[str]
 ) -> None:
     bench.probe("swd4", "SER4")
-    bench.board("nrf52833-3", CHIP, at=("swd4", 0), labels=LABEL, attach_error="Error: no ack")
+    bench.board("nrf52833-3", CHIP, at=("swd4", 0), spec=SPEC, attach_error="Error: no ack")
     assert main(["monitor", "--spec", "nrf52833"]) == 1
     assert capfd.readouterr().err.endswith("Error: no ack\nedeploy: probe-rs attach failed (exit status 1)\n")
     assert bench.bench.status() == []
@@ -129,13 +129,6 @@ def test_a_failing_build_takes_no_lease(project: Path, cargo: Cargo, one: FakeBe
     assert one.runs() == []
 
 
-def test_no_project_name(project: Path, cargo: Cargo, one: FakeBench, capfd: pytest.CaptureFixture[str]) -> None:
-    (project / "Cargo.toml").write_text('[package]\nname = "blinky"\n\n[package.metadata.edeploy]\nspecs = "specs"\n')
-    assert main(["monitor", "--spec", "nrf52833"]) == 1
-    assert "no probectl project here" in capfd.readouterr().err
-    assert cargo.calls() == []
-
-
 def test_a_spec_without_a_chip(project: Path, cargo: Cargo, one: FakeBench, capfd: pytest.CaptureFixture[str]) -> None:
     (project / "specs" / "bare.yaml").write_text("rust:\n  target: thumbv7em-none-eabihf\n")
     assert main(["monitor", "--spec", "bare"]) == 1
@@ -145,7 +138,7 @@ def test_a_spec_without_a_chip(project: Path, cargo: Cargo, one: FakeBench, capf
 
 def test_ctrl_c(project: Path, cargo: Cargo, bench: FakeBench, no_terminal: None) -> None:
     bench.probe("swd4", "SER4")
-    bench.board("nrf52833-3", CHIP, at=("swd4", 0), labels=LABEL, logs=["INFO  on"], interrupt=True)
+    bench.board("nrf52833-3", CHIP, at=("swd4", 0), spec=SPEC, logs=["INFO  on"], interrupt=True)
     assert main(["monitor", "--spec", "nrf52833"]) == 0
     assert bench.bench.status() == []
 

@@ -7,12 +7,13 @@ the same way.
 
 Probectl is useful when working with multiple debug probes being used by multiple projects:
 
-- **Inventory**: a SQLite database of probes, boards, which port each board is on, and what each board is to each
-  project (its **profile** labels)
+- **Inventory**: a SQLite database of probes, boards, which port each board is on, what kind of board each is (its
+  **spec**) and the **tags** a user gives boards and probes
 - **Leases**: exclusive `flock` locks on probe ports, recording who holds them. Every project that uses a board
   takes the same lock
 - **Scan**: attach on each port, work out what chip is there and read its unique device ID, and bring the inventory
-  up to date when boards move. For a new board, it offers the probe-rs chip names the chip could be
+  up to date when boards move. For a new board, it offers the probe-rs chip names the chip could be, and the specs
+  that fit that chip
 - **`probectl run`**: lease a board, point `PROBE_RS_PROBE` at it, and run a command
 
 The CLI is built on click and rich. For what touches hardware, see "Hardware access" below.
@@ -49,24 +50,27 @@ chips and probe-rs version probectl supports are listed under [Supported](../pyt
 - **Board**: a physical target, with its probe-rs chip name and, optionally, its DPIDR, device ID, device code and
   flash size (scan fills these in from what it reads). A board exists whether or not it's on a probe
 - **Placement**: which port a board is on now. A port holds at most one board. Unplaced boards are in the drawer
-- **Project**: the name a client gives itself (`acme`, `esp32-swd`). It isn't checked: this is an honor system
-- **Profile**: a project's own name for a kind of hardware. One board can be `nrf54l15` to acme and `widget5_1` to
-  widget, and nothing at all to esp32-swd. Several boards can share a label; a lookup then takes any free one
-- **Manual probe**: one that's only used when named, never found by profile (a probe for hand-flashing, say)
+- **Spec**: what kind of board it is, by the name of its board spec: a YAML file of facts about that kind of board
+  (chip, parts, pins) that pytest-hwi, edeploy and the `boardspec` crate read (see
+  [boardspec](../boardspec/README.md)). A board has at most one, and one name for every client on the machine, so
+  every specs directory used with the bench names that kind of board the same. Several boards can share a spec; a
+  lookup then takes any free one
+- **Tag**: a name a user gives a board or probe, any number each (`eboot_test_board`, `esp32_swd_dut`): letters,
+  digits and `_.+-`. Tags mark what a spec doesn't say, such as boards a suite may erase, or a probe that is itself
+  the device under test. A lookup by tags takes only what has all of them
+- **Manual probe**: one that's only used when named, never found by spec or tag (a probe for hand-flashing, say)
 
-A project only finds boards that carry one of its labels, so the labels are also what a project may use.
-
-By convention, the label `boardspec=<name>` names the board's spec: a YAML file of facts about that kind of board
-(chip, parts, pins) that pytest-hwi and the `boardspec` crate read. probectl never reads specs; to it this is a
-label like any other, so `probectl run --project boardspec --profile acme_board` leases a board with the `acme_board` spec.
+probectl reads a spec only to check that its `probe.chip` is the board's chip, and to offer the specs that fit a new
+board's chip. Specs are found in `--spec-dir`, else the directory `$BOARDSPEC_DIR` names.
 
 ## Setting up a bench
 
 ```
 probectl probe list                                 # shows the probes on USB that aren't in the inventory
-probectl probe add swd4 --selector 1209:0001:F412FAE043A8 --ports 4 --profile esp32-swd=dut
+probectl probe add swd4 --selector 1209:0001:F412FAE043A8 --ports 4
 probectl probe add hand --selector 1366:0105:000123456 --manual
-probectl scan -i                                    # name each board found, and give it its labels
+probectl scan -i                                    # name each board found, and give it its spec and tags
+probectl board set nrf54l15-3 --tag erasable        # tag a board later
 probectl probe list
 ```
 
@@ -84,15 +88,18 @@ Inventory (none of these touch a target):
   port, and probes on USB that aren't in the inventory. `--all` adds unplaced boards (the JSON always has them). If
   probe-rs can't list probes (it isn't installed, say), each probe shows as `unknown` and a warning says why
 - `probectl probe show NAME`: one probe's fields, whether it's on USB (and its USB interfaces), and its ports
-- `probectl probe add NAME --selector VID:PID:SERIAL [--ports N] [--manual] [--description D] [--profile PROJECT=LABEL]...`
-- `probectl probe set NAME [...]`, `probectl probe rm NAME`
-- `probectl board list`: every board, with its chip, port (or `-` when unplaced), labels and description
+- `probectl probe add NAME --selector VID:PID:SERIAL [--ports N] [--manual] [--description D] [--tag TAG]...`
+- `probectl probe set NAME [...] [--tag TAG]... [--untag TAG]...`, `probectl probe rm NAME`
+- `probectl board list`: every board, with its chip, port (or `-` when unplaced), spec, tags and description
 - `probectl board show NAME`: one board's fields (with its device code's line, `0x466 (STM32G03x/G04x)`, when
   probectl knows it), its placement (when it was placed and last verified by scan), and who holds its port
-- `probectl board add NAME --chip CHIP [--dpidr X] [--device-id X] [--device-code X] [--flash-kb N] [--at PORT] [--description D] [--profile PROJECT=LABEL]...`
-- `probectl board set NAME [...]`, `probectl board rm NAME`. `--profile PROJECT=` removes a label, and an empty
+- `probectl board add NAME --chip CHIP [--dpidr X] [--device-id X] [--device-code X] [--flash-kb N] [--at PORT] [--description D] [--spec SPEC] [--spec-dir DIR] [--tag TAG]...`
+- `probectl board set NAME [...] [--tag TAG]... [--untag TAG]...`, `probectl board rm NAME`. An empty `--spec`,
   `--dpidr`, `--device-id`, `--device-code` or `--flash-kb` clears it
-- `probectl board rename NAME NEW`: keeps the board's fields, labels and placement
+- `probectl board rename NAME NEW`: keeps the board's fields, spec, tags and placement
+
+`board add` and `board set` refuse a spec whose `probe.chip` is another chip than the board's. A spec they can't
+check (no specs directory, no such spec, or one that doesn't load) is stored with a warning.
 - `probectl place BOARD PORT`, `probectl unplace BOARD`
 
 Changing a placement, renaming a placed board, or removing one takes the leases of the ports involved, so it fails
@@ -100,7 +107,7 @@ Changing a placement, renaming a placed board, or removing one takes the leases 
 
 Scanning:
 
-- `probectl scan [-i | --no-input] [--dry-run] [--clear-empty] [--json] [PORT|PROBE]...`
+- `probectl scan [-i | --no-input] [--dry-run] [--clear-empty] [--json] [--spec-dir DIR] [PORT|PROBE]...`
 
 For each free port of each present probe (held ports are skipped), scan attaches, works out what it can about the
 chip (below), reads its device ID, and:
@@ -133,7 +140,7 @@ those needs `probectl place`.
 
 Identify asks (with `-i`, the default on a terminal) whether the board is new or an existing board without a
 device ID. For a new board it shows what was read, then asks for the chip (numbered candidates, or any probe-rs
-chip name), a name (suggested from the chip: `stm32g030-2`), a description and labels:
+chip name), a name (suggested from the chip: `stm32g030-2`), a description, its spec and its tags:
 
 ```
 swd4.3: unknown board (STMicroelectronics STM32G03x/G04x, Cortex-M0+, 64 KB flash, 48 pins, device ID 003600704e32500620373830)
@@ -143,7 +150,16 @@ swd4.3: unknown board (STMicroelectronics STM32G03x/G04x, Cortex-M0+, 64 KB flas
     3) STM32G041C8
   Chip (number or probe-rs name) [1]:
   Name [stm32g030-2]:
+  Description:
+    1) acme_sensor  Acme sensor board, rev B
+  Spec (number, name, or - for none) [1]:
+  Tags (space-separated, empty for none):
 ```
+
+The spec question offers the specs whose `probe.chip` is the chosen chip, from `--spec-dir` or `$BOARDSPEC_DIR`,
+with each spec's `board.description`; the only one is the default. A spec named that isn't offered is checked as
+`board add` checks it. Without a specs directory, the question isn't asked, and a warning says so. Scan's messages
+name a board with its spec: `nrf54l15-3 (acme_sensor), device ID …`.
 
 The existing-board list leaves out boards whose recorded DPIDR or device code differs, and puts the recorded board,
 then boards of the family read, first. Without a terminal, scan lists what needs identifying (with "could be A, B,
@@ -154,7 +170,8 @@ exits 1 without scanning. Warnings (a port read through probe-rs because it coul
 
 `--json` never asks: it reports the ports to identify in `needs_attention`, and the ports it couldn't read in
 `errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the inventory changed, or
-would) and `locked` (why the target's debug port looks locked, as the message says it, or `null`). One for a target
+would), `spec` (the board's spec after the scan, or `null`) and `locked` (why the target's debug port looks locked,
+as the message says it, or `null`). One for a target
 scan read (identify, or skipped) also has:
 
 - `read`: `dpidr`, `vendor`, `device_code`, `family`, `line`, `lines`, `flash_kb`, `package`, `pins`, `core`,
@@ -218,7 +235,7 @@ The `probe-rs` CLI is used for:
 
 Leases:
 
-- `probectl status`: every held lease and its holder (pid, host, project, purpose, start time)
+- `probectl status`: every held lease and its holder (pid, host, purpose, repo, worktree, start time)
 - `probectl run TARGET [--wait] -- COMMAND...`: lease the target, run the command, release when it exits, and exit
   with its status
 - `probectl shell TARGET [--wait]`: the same with `$SHELL`, for hand work
@@ -226,14 +243,14 @@ Leases:
 
 `TARGET` is one of:
 
-- `--profile LABEL [--project NAME]`: the first free board with that label, on a present, non-manual probe
+- `--spec SPEC` and `--tag TAG`... (either or both): the first free board with that spec and every tag given, on a
+  present, non-manual probe
 - `--board NAME`: that board, wherever it's placed
 - `--probe NAME[.PORT]`: one port, or the whole probe
 
-The project comes from `--project`, else `$PROBECTL_PROJECT`, else the nearest `pyproject.toml` with
-`[tool.probectl] project = "..."` or `Cargo.toml` with `[package.metadata.probectl] project = "..."`.
-
-A held target fails at once, naming the holder, with exit status 75; `--wait` waits instead. The command gets:
+The lease records the git repo and worktree of the working directory, so `probectl status` and "held by" messages
+name the repo. A held target fails at once, naming the holder, with exit status 75; `--wait` waits instead. The
+command gets:
 
 | Variable         | Value                                                 |
 |------------------|-------------------------------------------------------|
@@ -245,48 +262,54 @@ A held target fails at once, naming the holder, with exit status 75; `--wait` wa
 
 ```sh
 # Flash a free widget5_1 board, wherever it is
-probectl run --project widget --profile widget5_1 -- probe-rs download --chip nRF54L15 widget.elf
+probectl run --spec widget5_1 -- probe-rs download --chip nRF54L15 widget.elf
 
 # .cargo/config.toml
-runner = "probectl run --profile widget5_1 -- probe-rs run --chip nRF54L15"
+runner = "probectl run --spec widget5_1 -- probe-rs run --chip nRF54L15"
 ```
 
 ## Python API
 
 ```python
-from probectl import Bench, ProfileTarget, holder_info
+from probectl import Bench, MatchTarget, holder_info, repo_and_worktree
 
 bench = Bench.open()
-bench.find_boards("acme", "nrf54l15")         # placed boards with that label; no hardware touched
-bench.available("acme", profile="nrf54l15")   # ... and on a probe that's on USB
+bench.find_boards("nrf54l15_dk", tags={"erasable"})      # placed boards with that spec and tag; no hardware touched
+bench.available(MatchTarget("nrf54l15_dk"))             # ... and on a probe that's on USB
 
-holder = holder_info(project="acme", purpose="flash stage0")
-with bench.lease_profile("acme", "nrf54l15", holder) as lease:
-    lease.board.name, lease.selector            # the selector is resolved from `probe-rs list`
+repo, worktree = repo_and_worktree()
+holder = holder_info(purpose="flash stage0", repo=repo, worktree=worktree)
+with bench.lease_match(holder, spec="nrf54l15_dk") as lease:
+    lease.board.name, lease.selector                      # the selector is resolved from `probe-rs list`
 
 # Several targets and plain lock names in one pass
-with bench.lease(["rig/nrf54l15", ProfileTarget("acme", "nrf54l15")], holder) as lease:
-    lease.pick(ProfileTarget("acme", "nrf54l15")).board
+with bench.lease(["rig/nrf54l15", MatchTarget("nrf54l15_dk")], holder) as lease:
+    lease.pick(MatchTarget("nrf54l15_dk")).board
 ```
 
 - `Bench`: lookups (`probes`, `boards`, `find_boards`, `find_probes`, `available`), leases (`lease`,
-  `lease_profile`, `lease_board`, `lease_probe`), placement edits that take leases (`place`, `unplace`,
+  `lease_match`, `lease_board`, `lease_probe`), placement edits that take leases (`place`, `unplace`,
   `add_board`, `rename_board`, `remove_board`, `remove_probe`), and `inventory` for the other edits
-- Targets: `ProfileTarget`, `ProbeProfileTarget` (a whole probe by label), `AnyBoardTarget` (any free board from a
-  list, in order), `BoardTarget`, `ProbeTarget`, or a plain `namespace/name` lock name
+- Targets: `MatchTarget(spec=None, tags=())` (a board by spec, tags or both), `ProbeTagTarget(tags)` (a whole probe
+  by tags), `AnyBoardTarget` (any free board from a list, in order), `BoardTarget`, `ProbeTarget`, or a plain
+  `namespace/name` lock name
 - `AnyBoardTarget(boards, what="")`: a pool over the named boards (placed, on a non-manual probe that's on USB),
   tried in the given order, for a client that chose the candidates itself (pytest-hwi, from board specs). `what`
   says why these boards, in messages, and is part of its identity: two targets over the same boards with different
   `what`s are two pools
-- In one lease, equal targets get one pick. Board pools (`ProfileTarget`, `AnyBoardTarget`) get boards of their own,
-  and probe pools (`ProbeProfileTarget`) probes of their own, trying other picks when one pool's first choice is
+- In one lease, equal targets get one pick. Board pools (`MatchTarget`, `AnyBoardTarget`) get boards of their own,
+  and probe pools (`ProbeTagTarget`) probes of their own, trying other picks when one pool's first choice is
   another's only one. A probe pool and a board pool may share a port. Too few candidates between them raises
   `Overlap`, without waiting
 - `Locks`: the lock files themselves. Fixed sets are taken in one sorted pass, so clients can't deadlock. "Any one
   of these" pools are tried without blocking once the fixed set is held, and a waiting client releases everything
   between tries. Pools with the same `group` get options that share no lock
+- `holder_info(purpose=, repo=, worktree=)`: what a client records in the locks it holds. `repo_and_worktree()`
+  gives the repo and worktree of the working directory, as the CLI records them, and `holder_name(holder)` names a
+  holder in a few words (its repo's folder name), as "held by" messages do
 - `scan(bench, ..., identify=callback)`: the scan, with identification as a callback. The callback gets a `Found`
-  with what was read (`identity`), the device ID, `candidates` and `suggested_name`
+  with what was read (`identity`), the device ID, `candidates` and `suggested_name`, and returns a `NewBoard`
+  (with its `spec` and `tags`), an `ExistingBoard` or `None`
 - `bench.read_device_id(selector, chip)`: read a placed chip's device ID (as `BenchRig.verify` does), `None` when
   it can't be read
 - `pick.to_dict()` / `bench.pick_from(data)`: carry a lease's pick to another process, which uses the hardware
@@ -342,6 +365,14 @@ each project's environment. They keep working together across releases:
 
 The inventory's SQLite `user_version` holds both numbers, as `format * 1000 + revision`: a database at 2 is format 0,
 revision 2. Opening a database at the current version writes nothing.
+
+Revision 3 adds boards' specs and the tags of boards and probes. The upgrade takes each board's spec from the
+`boardspec=` label that probectl 0.1.0 gave it, and gives nothing tags. probectl 0.1.0 still reads labels, which
+later versions keep for it: a spec set by a later version is also written as the board's `boardspec=` label, a
+renamed board keeps its labels, and a removed board or probe loses them. A `boardspec=` label that probectl 0.1.0
+sets after the upgrade doesn't become a spec, so set specs with a later version.
+
+
 
 ## License
 

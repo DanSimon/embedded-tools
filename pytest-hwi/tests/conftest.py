@@ -111,7 +111,6 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFact
     monkeypatch.setenv("FAKE_PROBE_RS_LOG", str(tmp / "probe-rs.log"))
     monkeypatch.setenv("PROBECTL_DB", str(tmp / "bench.db"))
     monkeypatch.setenv("PROBECTL_STATE_DIR", str(tmp / "state"))
-    monkeypatch.delenv("PROBECTL_PROJECT", raising=False)
     monkeypatch.delenv("HWI_RIGS", raising=False)
     import probectl.dap
 

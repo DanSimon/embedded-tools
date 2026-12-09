@@ -1,5 +1,5 @@
-"""Tests for needs rigs: `BenchRig(needs=...)` leasing any free board whose spec has the facts, `rig.spec`, and what
-the listing, the rig check and a test's error say when nothing fits."""
+"""Tests for needs rigs: `BenchRig(needs=...)` leasing any free board whose spec has the facts (and the tags it asks
+for), `rig.spec`, and what the listing, the rig check and a test's error say when nothing fits."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pytest_hwi import BenchRig, NeedsError
 
 from .conftest import Bench, World
 
-HOLDER = {"pid": 4242, "host": "bench", "project": "esp32-swd"}
+HOLDER = {"pid": 4242, "host": "bench", "repo": "/src/esp32-swd"}
 B52_A = [0x52A, 0x1]
 
 #: The spec directory: two nRF52 boards with a sensor, a bare nRF54L15 kit, and two revisions of an nRF54L15 board.
@@ -93,15 +93,14 @@ class Baro(BenchRig):
         return self
 
 
-bmp581 = Baro("bmp581", needs="bmp.model=bmp581 chip.series=nrf52", project="bmp-drivers",
-              description="BMP581 on an nRF52")
-bmp390 = Baro("bmp390", needs={"bmp.model": "bmp390"}, project="bmp-drivers")
+bmp581 = Baro("bmp581", needs="bmp.model=bmp581 chip.series=nrf52", description="BMP581 on an nRF52")
+bmp390 = Baro("bmp390", needs={"bmp.model": "bmp390"})
 baro = rig_fixture(bmp581, bmp390)
-nrf52 = rig_fixture(Baro("nrf52", needs="chip.series=nrf52", project="bmp-drivers"))
-nrf54 = rig_fixture(Baro("nrf54", needs="chip.model=nrf54l15", project="bmp-drivers"))
-bmp280 = rig_fixture(Baro("bmp280", needs="bmp.model=bmp280", project="bmp-drivers"))
-odd = rig_fixture(Baro("odd", needs="bmp.model=bmp390 chip.series=nrf54", project="bmp-drivers"))
-bmp581_54 = rig_fixture(Baro("bmp581_54", needs="bmp.model=bmp581 chip.series=nrf54", project="bmp-drivers"))
+nrf52 = rig_fixture(Baro("nrf52", needs="chip.series=nrf52"))
+nrf54 = rig_fixture(Baro("nrf54", needs="chip.model=nrf54l15"))
+bmp280 = rig_fixture(Baro("bmp280", needs="bmp.model=bmp280"))
+odd = rig_fixture(Baro("odd", needs="bmp.model=bmp390 chip.series=nrf54"))
+bmp581_54 = rig_fixture(Baro("bmp581_54", needs="bmp.model=bmp581 chip.series=nrf54"))
 """
 
 TESTS = """
@@ -113,7 +112,7 @@ def test_baro(baro):
     got = (baro.board.name, baro.port, baro.spec.name, baro.spec["bmp.addr"])
     assert got == EXPECTED[baro.name]
     assert baro.spec.facts["chip.series"] == "nrf52"
-    assert dict(Locks().status())[f"port/{baro.port}"]["project"] == "bmp-drivers"
+    assert "project" not in dict(Locks().status())[f"port/{baro.port}"]
 """
 
 
@@ -130,7 +129,7 @@ def specs(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 @pytest.fixture
 def inventory(world: World) -> Iterator[Inventory]:
     """swd4 on USB (b52-a, dk54-a, nano-a, b52-c on ports 0-3), swd5 not on USB (b54-a), a manual probe on USB
-    (b54-b), an unplaced b52-b, and a board labelled with a spec that has no file."""
+    (b54-b), an unplaced b52-b, and a board with a spec that has no file. b52-c is tagged erase."""
     world.probe("SER1", [0, 1, 2, 3])
     world.probe("HAND", [0])
     world.target("1209:0001-0:SER1", "nRF52", B52_A)
@@ -140,9 +139,9 @@ def inventory(world: World) -> Iterator[Inventory]:
     bench.inventory.add_probe("hand", "1209:0001:HAND", manual=True)
 
     def board(name: str, chip: str, spec: str, at: tuple[str, int] | None = None, **fields: object) -> None:
-        bench.add_board(name, chip, at=at, profiles={"boardspec": spec}, **fields)
+        bench.add_board(name, chip, at=at, spec=spec, **fields)
 
-    board("b52-c", "nRF52833_xxAA", "baro52", ("swd4", 3))
+    board("b52-c", "nRF52833_xxAA", "baro52", ("swd4", 3), tags={"erase"})
     board("b52-a", "nRF52833_xxAA", "baro52", ("swd4", 0), device_id="0000052a00000001")
     board("dk54-a", "nRF54L15", "dk54", ("swd4", 1))
     board("nano-a", "nRF52840_xxAA", "nano390", ("swd4", 2))
@@ -181,7 +180,7 @@ def test_needs_match_facts_a_spec_inherits(suite: Bench, specs: Path) -> None:
     (specs / "nano390.yaml").write_text(
         "extends: chips/nrf52840\nboard:\n  product: nano390\nbmp:\n  model: bmp390\n  addr: 0x77\n"
     )
-    suite.conftest(RIGS + "n52840 = rig_fixture(Baro('n52840', needs='chip.model=nrf52840', project='bmp-drivers'))\n")
+    suite.conftest(RIGS + "n52840 = rig_fixture(Baro('n52840', needs='chip.model=nrf52840'))\n")
     suite.pytester.makepyfile(
         test_parent="""
         def test_parent(n52840):
@@ -229,7 +228,7 @@ def test_overlapping_needs_rigs_get_boards_of_their_own(suite: Bench) -> None:
 def test_overlapping_needs_rigs_busy_or_too_few_boards(suite: Bench) -> None:
     """With a board another session holds, the run is busy (and `--hwi-wait` would wait); with fewer fitting boards
     than rigs, it fails at once, saying which rig's boards ran out."""
-    suite.conftest(RIGS + "addr46 = rig_fixture(Baro('addr46', needs='bmp.addr=0x46', project='bmp-drivers'))\n")
+    suite.conftest(RIGS + "addr46 = rig_fixture(Baro('addr46', needs='bmp.addr=0x46'))\n")
     suite.pytester.makepyfile(test_both="def test_both(nrf52, baro):\n    pass\n")
     with Locks() as other:
         other.acquire(["port/swd4.3"], HOLDER)
@@ -256,9 +255,9 @@ def test_needs_rigs_with_the_same_candidates_get_boards_of_their_own(suite: Benc
     suite.conftest(
         RIGS
         + """
-n52833 = rig_fixture(Baro("n52833", needs="chip.model=nrf52833", project="bmp-drivers"))
-same581 = rig_fixture(Baro("same581", needs="chip.series=nrf52 bmp.model=bmp581", project="bmp-drivers"))
-addr52 = rig_fixture(Baro("addr52", needs="bmp.addr=0x46 chip.series=nrf52", project="bmp-drivers"))
+n52833 = rig_fixture(Baro("n52833", needs="chip.model=nrf52833"))
+same581 = rig_fixture(Baro("same581", needs="chip.series=nrf52 bmp.model=bmp581"))
+addr52 = rig_fixture(Baro("addr52", needs="bmp.addr=0x46 chip.series=nrf52"))
 """
     )
     suite.pytester.makepyfile(
@@ -292,8 +291,8 @@ def test_listing_shows_candidates_and_why_nothing_fits(suite: Bench, specs: Path
             "              bmp.model=bmp581 chip.series=nrf52: b52-a on swd4.0 (baro52), free;"
             " b52-c on swd4.3 (baro52), free",
             "  bmp581_54                        0 tests   not on this machine",
-            "              baro54, baro54b fit, but no board labelled boardspec=baro54 or boardspec=baro54b can be"
-            " leased: b54-a (swd5.0, probe not on USB), b54-b (hand.0, manual probe)",
+            "              baro54, baro54b fit, but no baro54 or baro54b board can be leased:"
+            " b54-a (swd5.0, probe not on USB), b54-b (hand.0, manual probe)",
             "  nrf52                            0 tests   selected",
             "              chip.series=nrf52: nano-a on swd4.2 (nano390), held by pid 4242 *;"
             " b52-a on swd4.0 (baro52), free; b52-c on swd4.3 (baro52), free",
@@ -306,17 +305,18 @@ def test_listing_shows_candidates_and_why_nothing_fits(suite: Bench, specs: Path
     )
 
 
-def test_listing_names_unloadable_specs_and_unlabelled_specs(suite: Bench, specs: Path) -> None:
+def test_listing_names_unloadable_specs_and_unused_specs(suite: Bench, specs: Path) -> None:
     (specs / "baro9.yaml").write_text("bmp:\n  pins: [1, 2]\n")
     (specs / "lonely.yaml").write_text("chip:\n  model: nrf9160\n")
     (specs / "tabbed.yaml").write_text("chip:\n\tmodel: nrf9160\n")
-    suite.conftest(RIGS + "nrf91 = rig_fixture(Baro('nrf91', needs='chip.model=nrf9160', project='bmp-drivers'))\n")
+    suite.conftest(RIGS + "nrf91 = rig_fixture(Baro('nrf91', needs='chip.model=nrf9160'))\n")
     result = suite.pytester.runpytest("--hwi-rigs", "?")
     skipped = " skipped baro9.yaml: bmp.pins: lists aren't allowed; skipped tabbed.yaml: line 2, column 1: tabs aren't allowed"
     result.stdout.fnmatch_lines(
         [
             "              no spec has bmp.model=bmp280 (bmp.model is bmp390 or bmp581 in the 6 specs in *);" + skipped,
-            "              lonely fits, but no board is labelled boardspec=lonely;" + skipped,
+            "              lonely fits, but no board has spec lonely (`probectl board set BOARD --spec lonely`);"
+            + skipped,
         ]
     )
 
@@ -371,7 +371,44 @@ def test_workers_read_the_picked_boards_spec(bench: Bench, inventory: Inventory,
     assert Locks().status() == []
 
 
-def test_spec_is_only_for_needs_rigs() -> None:
+def test_needs_and_tags_narrow_together(suite: Bench) -> None:
+    """A rig with needs and tags takes only fitting boards with every tag, and its pool is apart from the same needs
+    without tags."""
+    suite.conftest(
+        RIGS
+        + """
+erase52 = rig_fixture(Baro("erase52", needs="chip.series=nrf52", tags={"erase"}))
+never = rig_fixture(Baro("never", needs="chip.series=nrf52", tags={"erase", "never"}))
+"""
+    )
+    suite.pytester.makepyfile(
+        test_tags="""
+        def test_tags(erase52, nrf52):
+            assert erase52.board.name == "b52-c" and erase52.spec.name == "baro52"
+            assert nrf52.board.name == "nano-a"
+        """
+    )
+    result = suite.pytester.runpytest("test_tags.py")
+    result.assert_outcomes(passed=1)
+    result = suite.pytester.runpytest("--hwi-rigs", "?")
+    result.stdout.fnmatch_lines(
+        [
+            "              chip.series=nrf52 tagged erase: b52-c on swd4.3 (baro52), free",
+            "              nano390, baro52 fit, but no nano390 or baro52 board is tagged erase, never"
+            " (`probectl board set BOARD --tag erase --tag never`)",
+        ]
+    )
+
+
+def test_tag_rig_has_its_boards_spec(suite: Bench) -> None:
+    """A rig by tags alone has the spec of the board it got."""
+    suite.conftest(RIGS + "erase = rig_fixture(Baro('erase', tags={'erase'}))\n")
+    suite.pytester.makepyfile(test_erase="def test_erase(erase):\n    assert erase.spec['bmp.addr'] == '0x46'\n")
+    suite.pytester.runpytest("test_erase.py").assert_outcomes(passed=1)
+    assert "detect erase 1209:0001-3:SER1 baro52" in suite.events()
+
+
+def test_rig_arguments() -> None:
     class Board(BenchRig[None]):
         def detect(self) -> bool:
             return True
@@ -379,13 +416,11 @@ def test_spec_is_only_for_needs_rigs() -> None:
         def open(self) -> None:
             return None
 
-    label = Board("label", project="acme", profile="nrf54l15")
-    with pytest.raises(RuntimeError, match="only a rig with needs has one"):
-        _ = label.spec
-    needs = Board("needs", project="acme", needs="chip.model=nrf54l15")
+    needs = Board("needs", needs="chip.model=nrf54l15")
     with pytest.raises(RuntimeError, match="holds no lease"):
         _ = needs.spec
-    with pytest.raises(ValueError, match="exactly one of profile, probe_profile and needs"):
-        Board("both", project="acme", profile="nrf54l15", needs="chip.model=nrf54l15")
+    assert Board("both", needs="chip.model=nrf54l15", tags=["a", "b"]).tags == {"a", "b"}
+    with pytest.raises(ValueError, match="probe_tags alone"):
+        Board("probe", needs="chip.model=nrf54l15", probe_tags={"dut"})
     with pytest.raises(NeedsError):
-        Board("bad", project="acme", needs="chip.model")
+        Board("bad", needs="chip.model")

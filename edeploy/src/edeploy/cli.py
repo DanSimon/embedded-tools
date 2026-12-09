@@ -20,7 +20,7 @@ from edeploy.cargo import build as cargo_build
 from edeploy.errors import Busy, EdeployError
 from edeploy.plan import BuildPlan
 from edeploy.project import Project
-from probectl import Bench, BenchError, Holder, describe_holder, holder_info
+from probectl import Bench, BenchError, Holder, describe_holder, holder_info, repo_and_worktree
 from probectl.support import unsupported
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -75,14 +75,20 @@ def _plan(
     bin_: str | None,
     features: tuple[str, ...],
     profile: str | None,
-) -> tuple[Project, BuildPlan]:
+    tags: tuple[str, ...] = (),
+) -> BuildPlan:
     if build_name is None and not spec and not os.environ.get(boardspec.BOARD_VAR):
         raise click.UsageError(f"name a build (NAME) or a board spec (--spec), or set {boardspec.BOARD_VAR}")
-    project = Project.find()
-    plan = project.plan(
-        build_name, spec=spec, spec_dir=spec_dir, features=features, profile=profile, package=package, bin=bin_
+    return Project.find().plan(
+        build_name,
+        spec=spec,
+        spec_dir=spec_dir,
+        features=features,
+        tags=tags,
+        profile=profile,
+        package=package,
+        bin=bin_,
     )
-    return project, plan
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 100})
@@ -102,7 +108,7 @@ def build(
     profile: str | None,
 ) -> None:
     """Build the project's build NAME, or for a board spec, and print the ELF's path."""
-    _, plan = _plan(build_name, spec, spec_dir, package, bin_, features, profile)
+    plan = _plan(build_name, spec, spec_dir, package, bin_, features, profile)
     click.echo(str(cargo_build(plan)))
 
 
@@ -112,10 +118,10 @@ def _holder_text(holder: Holder | None) -> str:
 
 def _ask_board(found: list[boards.Candidate]) -> boards.Candidate:
     """A numbered prompt on the terminal: a number or a board's name."""
-    _say("Several boards are labelled for this spec:")
+    _say("Several boards fit:")
     for i, c in enumerate(found, 1):
-        labels = " ".join(f"{k}={v}" for k, v in sorted(c.board.profiles.items()))
-        details = [c.port, labels, c.board.description, _holder_text(c.holder)]
+        tags = f"tags {' '.join(sorted(c.board.tags))}" if c.board.tags else ""
+        details = [c.port, c.board.spec or "", tags, c.board.description, _holder_text(c.holder)]
         _say(f"  {i}) ", (c.board.name, "bold"), "  " + "  ".join(d for d in details if d))
     by_name = {c.board.name: c for c in found}
     while True:
@@ -142,22 +148,17 @@ def _on_board(
     features: tuple[str, ...],
     profile: str | None,
     board_name: str | None,
+    tags: tuple[str, ...],
     wait: bool,
 ) -> Iterator[tuple[Path, str, boards.Leased]]:
-    """Build the named build (or for the spec) and hold a board labelled for its spec, as `deploy` and `monitor`
+    """Build the named build (or for the spec) and hold a board with its spec and tags, as `deploy` and `monitor`
     choose it: yields the ELF, the chip and the leased board. `verb` names the command in the lease's holder."""
-    project, plan = _plan(build_name, spec, spec_dir, package, bin_, features, profile)
+    plan = _plan(build_name, spec, spec_dir, package, bin_, features, profile, tags)
     chip = plan.require_chip()
     spec_name = plan.spec.name
-    if not project.name:
-        raise EdeployError(
-            "no probectl project here, and edeploy flashes only boards labelled PROJECT=SPEC: set "
-            "[package.metadata.probectl] project in Cargo.toml, [tool.probectl] project in pyproject.toml, or "
-            "$PROBECTL_PROJECT"
-        )
     bench = Bench.open(create=False)
     try:
-        held = boards.borrowed(bench, project.name, spec_name, chip)
+        held = boards.borrowed(bench, spec_name, chip, plan.tags)
         if held is not None:
             if board_name is not None and board_name != held.board.name:
                 raise EdeployError(f"running under a lease of board {held.board.name}, not {board_name}")
@@ -165,9 +166,9 @@ def _on_board(
             yield cargo_build(plan), chip, held
             return
         if board_name is not None:
-            chosen = boards.named(bench, board_name, project.name, spec_name, chip)
+            chosen = boards.named(bench, board_name, spec_name, chip, plan.tags)
         else:
-            found = boards.candidates(bench, project.name, spec_name, chip)
+            found = boards.candidates(bench, spec_name, chip, plan.tags)
             chosen = boards.choose(found, _ask_board if _interactive() else None)
         _say("Board ", (chosen.board.name, "bold"), f" on {chosen.port}")
         elf = cargo_build(plan)
@@ -175,7 +176,8 @@ def _on_board(
             purpose = f"edeploy {verb} {plan.build} ({elf.name}, --spec {spec_name})"
         else:
             purpose = f"edeploy {verb} {elf.name} --spec {spec_name}"
-        holder = holder_info(project=project.name, purpose=purpose, worktree=os.getcwd())
+        repo, worktree = repo_and_worktree()
+        holder = holder_info(purpose=purpose, repo=repo, worktree=worktree)
 
         def on_wait(what: str, holders: list[tuple[str, Holder | None]]) -> None:
             who = "; ".join(describe_holder(h) for _, h in holders)
@@ -192,9 +194,16 @@ def _on_board(
 
 def _board_options(f: F) -> F:
     """The options `deploy` and `monitor` share: which board."""
-    board = click.option("--board", "board_name", metavar="NAME", help="Use this board; it must carry the spec's label")
+    board = click.option("--board", "board_name", metavar="NAME", help="Use this board; it must have the spec")
+    tag = click.option(
+        "--tag",
+        "tags",
+        metavar="TAG",
+        multiple=True,
+        help="Use only a board with this tag, as well as the build's tags (repeat for more)",
+    )
     wait = click.option("--wait", is_flag=True, help="Wait for the board if it's in use, instead of failing")
-    return board(wait(f))
+    return board(tag(wait(f)))
 
 
 @cli.command()
@@ -213,18 +222,19 @@ def deploy(
     features: tuple[str, ...],
     profile: str | None,
     board_name: str | None,
+    tags: tuple[str, ...],
     wait: bool,
     monitor: bool,
     allow_erase_all: bool,
 ) -> None:
-    """Build the project's build NAME (or for a board spec), flash a bench board labelled for its spec, reset it and
-    show its logs.
+    """Build the project's build NAME (or for a board spec), flash a bench board with its spec, reset it and show its
+    logs.
 
-    Only boards labelled PROJECT=SPEC in probectl's inventory are used, PROJECT being probectl's project name here.
-    With several, a person is asked (or name one with --board). Under a lease the caller holds (probectl run), its
-    board is used.
+    Only boards whose spec in probectl's inventory is the build's, and that have every tag the build and --tag ask
+    for, are used. With several, a person is asked (or name one with --board). Under a lease the caller holds
+    (probectl run), its board is used.
     """
-    on_board = _on_board("deploy", build_name, spec, spec_dir, package, bin_, features, profile, board_name, wait)
+    on_board = _on_board("deploy", build_name, spec, spec_dir, package, bin_, features, profile, board_name, tags, wait)
     with on_board as (elf, chip, target):
         if monitor:
             probe_rs.run(elf, chip, target.selector, allow_erase_all=allow_erase_all, env=target.env)
@@ -244,6 +254,7 @@ def monitor(
     features: tuple[str, ...],
     profile: str | None,
     board_name: str | None,
+    tags: tuple[str, ...],
     wait: bool,
 ) -> None:
     """Build the project's build NAME (or for a board spec) as deploy does, and show a bench board's logs without
@@ -252,7 +263,9 @@ def monitor(
     The board is chosen as for deploy. Build with the options the firmware on the board was deployed with: probe-rs
     decodes its logs with the ELF.
     """
-    on_board = _on_board("monitor", build_name, spec, spec_dir, package, bin_, features, profile, board_name, wait)
+    on_board = _on_board(
+        "monitor", build_name, spec, spec_dir, package, bin_, features, profile, board_name, tags, wait
+    )
     with on_board as (elf, chip, target):
         probe_rs.attach(elf, chip, target.selector, env=target.env)
 

@@ -41,7 +41,8 @@ boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0"
 ## The format
 
 A spec is one `.yaml` file in the specs directory. Its name is the file name without `.yaml`, made of letters,
-digits and `_.+-` (it is also a probectl label).
+digits and `_.+-`. It is also the name probectl records as a board's spec, so a spec keeps one name across the
+specs directories used with one bench.
 
 ```yaml
 # acme_board.yaml

@@ -12,6 +12,7 @@ dependencies = [
     "click>=8.5.1",
     "pyusb>=1.2",
     "rich>=15.0.0",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -38,9 +39,17 @@ Issues = "https://github.com/DanSimon/embedded-tools/issues"
 [project.scripts]
 probectl = "probectl.cli:main"
 
+[tool.uv.sources]
+boardspec = { workspace = true }
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# boardspec is a direct reference to this repository at the release tag, so an install from git never looks the name
+# up on PyPI. Inside the workspace, `tool.uv.sources` uses the local package instead.
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/tests", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]

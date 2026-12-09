@@ -12,7 +12,17 @@ from typing import Any
 
 import pytest
 
-from probectl import BenchError, Busy, Holder, Lease, Locks, Resource, describe_holder, find_project, holder_info
+from probectl import (
+    BenchError,
+    Busy,
+    Holder,
+    Lease,
+    Locks,
+    Resource,
+    describe_holder,
+    holder_info,
+    repo_and_worktree,
+)
 from pytest_hwi._state import STATE_KEY, SessionState
 from pytest_hwi.bench import (
     BenchRig,
@@ -31,7 +41,6 @@ from pytest_hwi.collection import (
     split_by_selection,
     wants_rig_list,
 )
-from pytest_hwi.gitutil import git
 from pytest_hwi.holders import blockers_text, held_text, lock_text
 from pytest_hwi.parallel import (
     Handoff,
@@ -580,10 +589,7 @@ class _HwiSession:
 
         Raises `Busy` (or another `BenchError`) if the lease fails.
         """
-        root = session.config.rootpath
-        worktree = git(root, "rev-parse", "--show-toplevel") or str(root)
-        common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-        repo = str(Path(common).parent) if common else worktree
+        repo, worktree = repo_and_worktree(session.config.rootpath)
         reporter: Any = session.config.pluginmanager.get_plugin("terminalreporter")
         registered = registered_rigs()
         objects = [registered[name] for name in sorted(rigs) if name in registered]
@@ -605,12 +611,7 @@ class _HwiSession:
             if reporter is not None:
                 reporter.write_line(f"pytest-hwi: waiting for {_wait_text(what, holders)}")
 
-        holder = holder_info(
-            project=_session_project(objects, root),
-            purpose=purpose,
-            repo=repo,
-            worktree=worktree,
-        )
+        holder = holder_info(purpose=purpose, repo=repo, worktree=worktree)
         if wants_bench:
             self.lease = session_bench().lease(resources, holder, wait=wait, on_wait=on_wait)
         else:
@@ -793,11 +794,3 @@ def _rig_available(state: SessionState, rig: Rig[Any]) -> bool | None:
     if rig.name in state.availability:
         return state.availability[rig.name]
     return rig.available()
-
-
-def _session_project(rigs: list[Rig[Any]], root: Path) -> str | None:
-    """The project a session records in its lease: its bench rigs' one project, else the repo's probectl project."""
-    projects = {rig.project for rig in rigs if isinstance(rig, BenchRig)}
-    if len(projects) == 1:
-        return projects.pop()
-    return find_project(start=root)

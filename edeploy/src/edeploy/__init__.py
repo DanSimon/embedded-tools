@@ -4,7 +4,7 @@ inventory with probe-rs.
 The names exported here are the library's API; submodules are internal.
 """
 
-from edeploy.boards import Ask, Candidate, Leased, borrowed, candidates, check_board, choose, label, leased, named
+from edeploy.boards import Ask, Candidate, Leased, borrowed, candidates, check_board, choose, leased, named
 from edeploy.cargo import build
 from edeploy.errors import Busy, EdeployError
 from edeploy.plan import BuildPlan
@@ -29,7 +29,6 @@ __all__ = [
     "check_board",
     "choose",
     "flash",
-    "label",
     "leased",
     "named",
     "run",

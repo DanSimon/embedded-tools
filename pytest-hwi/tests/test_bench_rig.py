@@ -18,9 +18,9 @@ SERIAL = "SER1"
 PORT = [f"1209:0001-{n}:{SERIAL}" for n in range(4)]
 DK54_A = [0x54A, 0x1]
 DK54_B = [0x54B, 0x1]
-HOLDER = {"pid": 4242, "host": "bench", "project": "esp32-swd"}
+HOLDER = {"pid": 4242, "host": "bench", "repo": "/src/esp32-swd"}
 
-#: Rigs for a pytester suite: acme's nrf54l15 board, esp32-swd's whole probe, and a non-bench rig.
+#: Rigs for a pytester suite: a board tagged nrf54l15_dk, a whole probe tagged esp32_swd_dut, and a non-bench rig.
 RIGS = """
 from pytest_hwi.bench import BenchRig
 from probectl import Locks
@@ -35,8 +35,8 @@ class Board(BenchRig):
         return self
 
 
-nrf = Board("nrf54l15", project="acme", profile="nrf54l15", description="nRF54L15 DK")
-dut = Board("dut", project="esp32-swd", probe_profile="dut")
+nrf = Board("nrf54l15", tags={"nrf54l15_dk"}, description="nRF54L15 DK")
+dut = Board("dut", probe_tags={"esp32_swd_dut"})
 board = rig_fixture(nrf)
 probe = rig_fixture(dut)
 plain = rig_fixture(FileRig("plain"))
@@ -51,7 +51,7 @@ def test_board(board):
     assert board.selector == "1209:0001-1:SER1"
     assert board.boards == {1: board.board}
     held = dict(Locks().status())
-    assert held["port/swd4.1"]["project"] == "acme"
+    assert "project" not in held["port/swd4.1"] and held["port/swd4.1"]["repo"]
     assert "rig/nrf54l15" in held
 
 def test_plain(plain):
@@ -61,10 +61,18 @@ def test_plain(plain):
 
 @pytest.fixture
 def inventory() -> Iterator[Inventory]:
-    """The machine's inventory: a 4-port esp32-swd `dut` probe with dk54-a on port 1."""
+    """The machine's inventory: a 4-port probe tagged esp32_swd_dut with dk54-a (spec nrf54l15dk, tagged
+    nrf54l15_dk) on port 1."""
     bench = Inventory.open()
-    bench.inventory.add_probe("swd4", f"1209:0001:{SERIAL}", ports=4, profiles={"esp32-swd": "dut"})
-    bench.add_board("dk54-a", "nRF54L15", device_id="0000054a00000001", at=("swd4", 1), profiles={"acme": "nrf54l15"})
+    bench.inventory.add_probe("swd4", f"1209:0001:{SERIAL}", ports=4, tags={"esp32_swd_dut"})
+    bench.add_board(
+        "dk54-a",
+        "nRF54L15",
+        device_id="0000054a00000001",
+        at=("swd4", 1),
+        spec="nrf54l15dk",
+        tags={"nrf54l15_dk"},
+    )
     bench.add_board("dk54-b", "nRF54L15", device_id="0000054b00000001")
     yield bench
     bench.close()
@@ -81,7 +89,7 @@ def suite(bench: Bench, world: World, inventory: Inventory) -> Bench:
     return bench
 
 
-def test_profile_rig_gets_its_board(suite: Bench) -> None:
+def test_tag_rig_gets_its_board(suite: Bench) -> None:
     suite.pytester.runpytest("-k", "board or plain").assert_outcomes(passed=2, deselected=0)
     assert "detect nrf54l15 1209:0001-1:SER1" in suite.events()
     assert Locks().status() == []
@@ -133,7 +141,7 @@ def test_missing_probe_rs_says_so(bench: Bench, inventory: Inventory, monkeypatc
     )
     result = bench.pytester.runpytest("--hwi-rigs", "?")
     result.stdout.fnmatch_lines(
-        ["             can't look for it (acme=nrf54l15: dk54-a on swd4.1; probe-rs not found *)"]
+        ["             can't look for it (board tagged nrf54l15_dk: dk54-a on swd4.1; probe-rs not found *)"]
     )
     result = bench.pytester.runpytest("--hwi-rigs", "nrf54l15,plain")
     result.assert_outcomes(passed=1, errors=1)
@@ -177,7 +185,9 @@ def test_busy_board_stops_the_run(suite: Bench) -> None:
         result = suite.pytester.runpytest()
     assert result.ret == pytest.ExitCode.INTERRUPTED
     result.stdout.fnmatch_lines(
-        ["*no free acme nrf54l15 board: port/swd4.1 is in use by pid 4242 on bench, project esp32-swd*--hwi-wait*"]
+        [
+            "*no free board tagged nrf54l15_dk: port/swd4.1 is in use by pid 4242 on bench, repo /src/esp32-swd*--hwi-wait*"
+        ]
     )
     assert suite.events() == []
 
@@ -189,12 +199,12 @@ def test_wait_for_busy_board(suite: Bench) -> None:
     result = suite.pytester.runpytest("--hwi-wait")
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(
-        ["*waiting for a free acme nrf54l15 board (port swd4.1 in use by pid 4242 on bench, project esp32-swd*"]
+        ["*waiting for a free board tagged nrf54l15_dk (port swd4.1 in use by pid 4242 on bench, repo /src/esp32-swd*"]
     )
 
 
 def test_probe_rig_and_board_rig_share_a_lock(suite: Bench) -> None:
-    """esp32-swd's whole-probe lease covers acme's board, so the second suite waits."""
+    """A whole-probe lease covers the board rig's board, so the second suite waits."""
     with Locks() as other:
         other.acquire([f"port/swd4.{n}" for n in range(4)], HOLDER)
         result = suite.pytester.runpytest("-k", "board")
@@ -240,7 +250,7 @@ def test_check_bench_rigs(suite: Bench, world: World) -> None:
     assert result.ret == pytest.ExitCode.OK
     result.stdout.fnmatch_lines(
         [
-            "  nrf54l15   ready (dk54-a on swd4.1, device ID checked)",
+            "  nrf54l15   ready (dk54-a on swd4.1 (nrf54l15dk), device ID checked)",
             "  plain      ready",
             "  dut        not checked: no selected test uses it",
         ]
@@ -250,7 +260,9 @@ def test_check_bench_rigs(suite: Bench, world: World) -> None:
     world.target(PORT[1], "nRF54L", None)
     result = suite.pytester.runpytest("--hwi-check")
     assert result.ret == pytest.ExitCode.OK
-    result.stdout.fnmatch_lines(["  nrf54l15   ready (dk54-a on swd4.1, device ID not checked (couldn't read it))"])
+    result.stdout.fnmatch_lines(
+        ["  nrf54l15   ready (dk54-a on swd4.1 (nrf54l15dk), device ID not checked (couldn't read it))"]
+    )
 
     world.target(PORT[1], "nRF54L", DK54_B)
     result = suite.pytester.runpytest("--hwi-check")
@@ -283,7 +295,7 @@ def test_check_busy_board(suite: Bench) -> None:
 
 def test_listing_shows_where(suite: Bench, inventory: Inventory) -> None:
     inventory.place("dk54-b", "swd4", 2)
-    inventory.inventory.set_board("dk54-b", profiles={"acme": "nrf54l15"})
+    inventory.inventory.set_board("dk54-b", add_tags={"nrf54l15_dk"})
     result = suite.pytester.runpytest("--hwi-rigs", "?")
     assert result.ret == pytest.ExitCode.OK
     result.stdout.fnmatch_lines(
@@ -291,9 +303,9 @@ def test_listing_shows_where(suite: Bench, inventory: Inventory) -> None:
             "Rigs this suite knows (*):",
             "",
             "  dut                      0 tests   selected",
-            "             esp32-swd=dut: swd4 (swd4.1 dk54-a, swd4.2 dk54-b), free",
+            "             probe tagged esp32_swd_dut: swd4 (swd4.1 dk54-a, swd4.2 dk54-b), free",
             "  nrf54l15   nRF54L15 DK    1 test   selected",
-            "             acme=nrf54l15: dk54-a on swd4.1, free; dk54-b on swd4.2, free",
+            "             board tagged nrf54l15_dk: dk54-a on swd4.1, free; dk54-b on swd4.2, free",
             "  plain                     1 test   selected",
             "             can't tell from here: --hwi-check runs its detect",
         ]
@@ -302,7 +314,7 @@ def test_listing_shows_where(suite: Bench, inventory: Inventory) -> None:
 
 def test_listing_shows_holders(suite: Bench, inventory: Inventory) -> None:
     inventory.place("dk54-b", "swd4", 2)
-    inventory.inventory.set_board("dk54-b", profiles={"acme": "nrf54l15"})
+    inventory.inventory.set_board("dk54-b", add_tags={"nrf54l15_dk"})
     with Locks() as other:
         other.acquire(["port/swd4.2"], {**HOLDER, "purpose": "pytest-hwi rigs dut"})
         result = suite.pytester.runpytest("--hwi-rigs", "?")
@@ -310,9 +322,9 @@ def test_listing_shows_holders(suite: Bench, inventory: Inventory) -> None:
     result.stdout.fnmatch_lines(
         [
             "  dut  *",
-            "             esp32-swd=dut: swd4 (*), swd4.2 held by pid 4242 on bench (esp32-swd, pytest-hwi rigs dut)",
+            "             probe tagged esp32_swd_dut: swd4 (*), swd4.2 held by pid 4242 on bench (esp32-swd, pytest-hwi rigs dut)",
             "  nrf54l15  *",
-            "             acme=nrf54l15: dk54-a on swd4.1, free; dk54-b on swd4.2, held by pid 4242 on bench (*)",
+            "             board tagged nrf54l15_dk: dk54-a on swd4.1, free; dk54-b on swd4.2, held by pid 4242 on bench (*)",
         ]
     )
 
@@ -324,9 +336,9 @@ def test_listing_without_the_hardware(bench: Bench) -> None:
     result.stdout.fnmatch_lines(
         [
             "  dut                      0 tests   not on this machine",
-            "             not on this machine (no probe labelled esp32-swd=dut)",
+            "             not on this machine (no probe tagged esp32_swd_dut that isn't manual)",
             "  nrf54l15   nRF54L15 DK    1 test   not on this machine",
-            "             not on this machine (no board labelled acme=nrf54l15)",
+            "             not on this machine (no board tagged nrf54l15_dk is placed on a non-manual probe)",
         ]
     )
 
@@ -341,12 +353,14 @@ def test_bench_rig_arguments() -> None:
         def open(self) -> None:
             return None
 
-    with pytest.raises(ValueError, match="exactly one"):
-        R("x", project="acme")
-    with pytest.raises(ValueError, match="exactly one"):
-        R("x", project="acme", profile="a", probe_profile="b")
+    with pytest.raises(ValueError, match="needs needs, tags or probe_tags"):
+        R("x")
+    with pytest.raises(ValueError, match="probe_tags alone"):
+        R("x", tags={"a"}, probe_tags={"b"})
+    with pytest.raises(ValueError, match="probe_tags alone"):
+        R("x", needs="chip.model=nrf54l15", probe_tags={"b"})
     with pytest.raises(RuntimeError, match="holds no lease"):
-        _ = R("x", project="acme", profile="a").selector
+        _ = R("x", tags={"a"}).selector
 
 
 def world_calls() -> list[str]:
