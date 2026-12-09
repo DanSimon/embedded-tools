@@ -369,7 +369,8 @@ revision 2. Opening a database at the current version writes nothing.
 Revision 3 adds boards' specs and the tags of boards and probes. The upgrade takes each board's spec from the
 `boardspec=` label that probectl 0.1.0 gave it, and gives nothing tags. probectl 0.1.0 still reads labels, which
 later versions keep for it: a spec set by a later version is also written as the board's `boardspec=` label, a
-renamed board keeps its labels, and a removed board or probe loses them.
+renamed board keeps its labels, and a removed board or probe loses them. A `boardspec=` label that probectl 0.1.0
+sets after the upgrade doesn't become a spec, so set specs with a later version.
 
 
 

@@ -25,7 +25,8 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 - probectl: opening the inventory upgrades it to revision 3, which adds boards' specs and tags. Each board's spec is
   taken from its `boardspec=` label; other labels don't become tags. probectl 0.1.0 keeps working on the upgraded
   inventory: the labels it reads are kept, and a spec set by this version is also written as the board's
-  `boardspec=` label.
+  `boardspec=` label. A `boardspec=` label that 0.1.0 sets after the upgrade doesn't become a spec: set specs with
+  this version.
 - probectl: probectl depends on the Python boardspec package.
 - probectl, pytest-hwi, edeploy: lease holders record the repo and worktree in place of a project, and "held by"
   texts name the repo.

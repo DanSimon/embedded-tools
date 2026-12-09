@@ -38,6 +38,10 @@ uv run edeploy deploy --spec nrf52833
 edeploy builds for the spec, leases the board, flashes it and shows its logs until Ctrl-C: `blinky started`, then
 `on` and `off` every half second.
 
+A board has one spec, shared by every project on the machine, so give it this example's spec only if it has none. A
+board that already has a spec keeps it: make this example a spec with that name, as [Another board](#another-board)
+says, and deploy with `--spec <its spec's name>`.
+
 `uv run edeploy build --spec nrf54l15` only builds. A bare `cargo build` builds for `nrf52833`, the default in
 `.cargo/config.toml`.
 
