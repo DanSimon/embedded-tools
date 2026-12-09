@@ -82,6 +82,7 @@ def test_cargo_locks_have_the_version(path: str, crate: str) -> None:
         ("pytest-hwi", "boardspec", "boardspec-py"),
         ("edeploy", "probectl", "probectl"),
         ("edeploy", "boardspec", "boardspec-py"),
+        ("probectl", "boardspec", "boardspec-py"),
     ],
 )
 def test_dependencies_are_direct_references_at_the_release_tag(package: str, name: str, folder: str) -> None:

@@ -1,10 +1,12 @@
-"""Tests for the `probectl` CLI: inventory edits, listings, `--json`, status, run, which, and scan with its prompts."""
+"""Tests for the `probectl` CLI: inventory edits, specs and tags, listings, `--json`, status, run, which, and scan with
+its prompts."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,24 +29,20 @@ def test_setup_through_the_cli(cli: Cli, world: World) -> None:
     code, out, _ = cli("probe", "list")
     assert code == 0
     assert "is empty" in out and f"1209:0001:{SERIAL}  Fake CMSIS-DAP, 4 interfaces" in out
-    assert (
-        cli("probe", "add", "swd4", "--selector", f"1209:0001:{SERIAL}", "--ports", "4", "--profile", "esp32-swd=dut")[
-            0
-        ]
-        == 0
-    )
+    assert cli("probe", "add", "swd4", "--selector", f"1209:0001:{SERIAL}", "--ports", "4", "--tag", "dut")[0] == 0
     assert cli("probe", "add", "hand", "--selector", "1366:0101:J1", "--manual")[0] == 0
     assert (
-        cli("board", "add", "dk52-a", "--chip", "nRF52833_xxAA", "--at", "swd4.0", "--profile", "acme=nrf52833")[0] == 0
+        cli("board", "add", "dk52-a", "--chip", "nRF52833_xxAA", "--at", "swd4.0", "--spec", "dk52", "--tag", "ci")[0]
+        == 0
     )
     assert cli("board", "add", "spare", "--chip", "nRF54L15", "--dpidr", "0x6BA02477")[0] == 0
     assert cli("board", "add", "hb", "--chip", "nRF54L15", "--at", "hand")[0] == 0  # a one-port probe needs no .0
     code, out, _ = cli("probe", "list")
     lines = out.splitlines()
     assert lines[0] == "hand  1366:0101:J1  1 port, absent, manual"
-    assert lines[1].split() == ["hand.0", "hb", "nRF54L15"]
-    assert lines[2] == f"swd4  1209:0001:{SERIAL}  4 ports, present  esp32-swd=dut"
-    assert lines[3].split() == ["swd4.0", "dk52-a", "nRF52833_xxAA", "acme=nrf52833"]
+    assert lines[1].split() == ["hand.0", "hb", "nRF54L15", "-"]
+    assert lines[2] == f"swd4  1209:0001:{SERIAL}  4 ports, present  tags dut"
+    assert lines[3].split() == ["swd4.0", "dk52-a", "nRF52833_xxAA", "dk52", "ci"]
     assert lines[4].split() == ["swd4.1", "-"]
     assert "1 unplaced board (--all lists them" in out
     code, out, _ = cli("probe", "list", "--all")
@@ -76,8 +74,8 @@ def test_board_device_code_and_flash(cli: Cli, world: World) -> None:
 def test_cli_errors(cli: Cli, four_port: Bench) -> None:
     code, _, err = cli("place", "dk52-a", "swd4")
     assert code == 1 and "has 4 ports: name one, as swd4.0" in err
-    code, _, err = cli("board", "add", "x", "--chip", "nRF52833_xxAA", "--profile", "bad")
-    assert code == 1 and "expected PROJECT=LABEL" in err
+    code, _, err = cli("board", "add", "x", "--chip", "nRF52833_xxAA", "--tag", "bad tag")
+    assert code == 1 and "invalid tag 'bad tag'" in err
     code, _, err = cli("probe", "rm", "nope")
     assert code == 1 and "no probe nope" in err
 
@@ -85,23 +83,55 @@ def test_cli_errors(cli: Cli, four_port: Bench) -> None:
 def test_status(cli: Cli, four_port: Bench) -> None:
     assert cli("status")[1] == "No leases held.\n"
     other = Locks()
-    other.acquire(["port/swd4.1"], {"pid": 5, "host": "h", "project": "acme", "purpose": "probectl shell"})
+    holder = {"pid": 5, "host": "h", "purpose": "probectl shell", "repo": "/src/acme"}
+    other.acquire(["port/swd4.1"], holder)
     code, out, _ = cli("status")
     lines = out.splitlines()
     assert code == 0 and lines[0].split() == ["Lease", "Holder"]
-    assert lines[1].split(None, 1) == ["port/swd4.1", "pid 5 on h, project acme, purpose probectl shell"]
-    assert json.loads(cli("status", "--json")[1]) == [
-        {"lock": "port/swd4.1", "holder": {"pid": 5, "host": "h", "project": "acme", "purpose": "probectl shell"}}
-    ]
+    assert lines[1].split(None, 1) == ["port/swd4.1", "pid 5 on h, purpose probectl shell, repo /src/acme"]
+    assert json.loads(cli("status", "--json")[1]) == [{"lock": "port/swd4.1", "holder": holder}]
     assert "held by pid 5 (acme)" in cli("probe", "list")[1]
+    other.release()
+    other.acquire(["port/swd4.1"], {"pid": 6, "project": "widget"})  # an older client's holder
+    assert "held by pid 6 (widget)" in cli("probe", "list")[1]
+    assert "pid 6, project widget" in cli("status")[1]
     other.release()
 
 
-def test_run_by_profile(cli: Cli, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_holder_records_repo_and_worktree(cli: Cli, four_port: Bench, tmp_path: Path) -> None:
+    """A lease the CLI takes records the repo (shared by its worktrees) and the worktree, and no project."""
+    repo = tmp_path / "widget"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(tmp_path / "wt")], check=True)
+    os.chdir(tmp_path / "wt")
+    script = "import json\nfrom probectl import Locks\nprint(json.dumps(Locks().holder_of('port/swd4.0')))"
+    code, out, _ = cli("run", "--board", "dk52-a", "--", sys.executable, "-c", script)
+    holder = json.loads(out.strip().splitlines()[-1])
+    assert code == 0
+    assert holder["repo"] == str(repo.resolve()) and holder["worktree"] == str((tmp_path / "wt").resolve())
+    assert "project" not in holder and holder["purpose"].startswith("probectl run: ")
+
+
+def test_run_by_spec(cli: Cli, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROBE_RS_PROBE", "stale")
-    code, _, err = cli("run", "--profile", "nrf54l15", "--", *DUMP_ENV)
-    assert code == 1 and "no project" in err
-    code, out, _ = cli("run", "--project", "acme", "--profile", "nrf54l15", "--", *DUMP_ENV)
+    code, out, _ = cli("run", "--spec", "nrf54l15dk", "--", *DUMP_ENV)
     assert code == 0
     env = json.loads(out.strip().splitlines()[-1])
     env = {k: v for k, v in env.items() if k not in ("PROBECTL_PROBE_RS", "PROBECTL_DB", "PROBECTL_STATE_DIR")}
@@ -123,28 +153,26 @@ def test_run_passes_exit_code_and_holds_lease(cli: Cli, four_port: Bench, tmp_pa
 
 def test_run_busy(cli: Cli, four_port: Bench) -> None:
     other = Locks()
-    other.acquire(["port/swd4.0"], {"pid": 5, "project": "esp32-swd"})
+    other.acquire(["port/swd4.0"], {"pid": 5, "repo": "/src/esp32-swd"})
     code, _, err = cli("run", "--probe", "swd4.0", "--", "true")
     assert code == EXIT_BUSY
-    assert "port/swd4.0 is in use by pid 5, project esp32-swd. Pass --wait to wait" in err
+    assert "port/swd4.0 is in use by pid 5, repo /src/esp32-swd. Pass --wait to wait" in err
     other.release()
 
 
-def test_project_from_pyproject(cli: Cli, four_port: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "pyproject.toml").write_text('[tool.probectl]\nproject = "acme"\n')
-    sub = tmp_path / "deep" / "er"
-    sub.mkdir(parents=True)
-    monkeypatch.chdir(sub)
-    code, out, _ = cli("which", "--profile", "nrf52833")
-    assert code == 0 and out.strip() == f"1209:0001-0:{SERIAL}"
-
-
-def test_project_from_cargo(tmp_path: Path) -> None:
-    from probectl import find_project
-
-    (tmp_path / "Cargo.toml").write_text('[package]\nname = "x"\n[package.metadata.probectl]\nproject = "widget"\n')
-    assert find_project(start=tmp_path) == "widget"
-    assert find_project("explicit", start=tmp_path) == "explicit"
+def test_targets_by_spec_and_tags(cli: Cli, four_port: Bench, world: World) -> None:
+    """`--spec` and `--tag` pick a board with that spec and every tag; they combine, and `--tag` repeats."""
+    world.target(f"1209:0001-2:{SERIAL}", "nRF54L", [0x54B, 0x1])
+    four_port.add_board("dk54-b", "nRF54L15", at=("swd4", 2), spec="nrf54l15dk", tags={"ci", "erase"})
+    assert cli("which", "--spec", "nrf54l15dk")[1].strip() == f"1209:0001-1:{SERIAL}"
+    assert cli("which", "--tag", "erase")[1].strip() == f"1209:0001-2:{SERIAL}"
+    assert cli("which", "--spec", "nrf54l15dk", "--tag", "ci", "--tag", "erase")[1].strip() == f"1209:0001-2:{SERIAL}"
+    data = json.loads(cli("which", "--spec", "nrf52833dk", "--json")[1])
+    assert data["board"] == "dk52-a"
+    code, _, err = cli("which", "--spec", "nrf52833dk", "--tag", "ci")
+    assert code == 1 and "no nrf52833dk board tagged ci" in err
+    code, out, _ = cli("run", "--tag", "ci", "--tag", "erase", "--", *DUMP_ENV)
+    assert code == 0 and json.loads(out.strip().splitlines()[-1])["PROBECTL_BOARD"] == "dk54-b"
 
 
 def test_which(cli: Cli, four_port: Bench) -> None:
@@ -166,12 +194,14 @@ def test_scan_output_and_status(cli: Cli, four_port: Bench, world: World) -> Non
 
 def test_scan_interactive_new_board(cli: Cli, four_port: Bench, world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.target(f"1209:0001-2:{SERIAL}", "nRF54L", [0x999, 0x1])
-    answers = "n\n\n\nspare board\nacme=nrf54l15 widget=widget5_1\n"
+    answers = "n\n\n\nspare board\nbad,tag\nci erase\n"
     code, out, _ = cli("scan", "-i", stdin=answers, monkeypatch=monkeypatch)
     assert code == 0, out
+    assert "Spec" not in out and "invalid tag 'bad,tag'" in out
+    assert "warning: specs weren't offered for nrf54l15-1: BOARDSPEC_DIR isn't set" in out
     board = Bench.open().inventory.board("nrf54l15-1")
     assert board.chip == "nRF54L15" and board.description == "spare board"
-    assert board.profiles == {"acme": "nrf54l15", "widget": "widget5_1"}
+    assert board.spec is None and board.tags == {"ci", "erase"}
     assert board.placement is not None and board.placement.port_name == "swd4.2"
     assert cli("scan", "--dry-run")[0] == 0
 
@@ -179,7 +209,7 @@ def test_scan_interactive_new_board(cli: Cli, four_port: Bench, world: World, mo
 def test_scan_interactive_existing_board_and_probe(
     cli: Cli, four_port: Bench, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    four_port.inventory.add_board("old", "nRF52833_xxAA", profiles={"acme": "nrf52833"})
+    four_port.inventory.add_board("old", "nRF52833_xxAA", spec="nrf52833dk")
     world.probe("NEW1", None)
     world.target("1209:0001:NEW1", "nRF52", [0x123, 0x1], chip="nRF52840_xxAA")
     answers = "hand\ny\ne\n1\n"
@@ -202,12 +232,12 @@ def test_missing_probe_rs(cli: Cli, four_port: Bench, monkeypatch: pytest.Monkey
     monkeypatch.setenv("PROBECTL_PROBE_RS", "/nonexistent/probe-rs")
     code, out, err = cli("probe", "list")
     assert code == 0
-    assert out.splitlines()[0] == f"swd4  1209:0001:{SERIAL}  4 ports, unknown  esp32-swd=dut"
+    assert out.splitlines()[0] == f"swd4  1209:0001:{SERIAL}  4 ports, unknown  tags dut"
     assert "can't tell which probes are on USB: probe-rs not found (/nonexistent/probe-rs)" in err
     code, out, err = cli("scan", "--no-input")
     assert code == 1 and "can't scan: probe-rs not found" in err and "not on USB" not in out
-    code, _, err = cli("which", "--project", "acme", "--profile", "nrf54l15")
-    assert code == 1 and "can't find a acme=nrf54l15 board: probe-rs not found" in err
+    code, _, err = cli("which", "--spec", "nrf54l15dk")
+    assert code == 1 and "can't find any nrf54l15dk board: probe-rs not found" in err
 
 
 def test_missing_probe_rs_with_empty_inventory(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,21 +255,24 @@ def test_board_list_and_show(cli: Cli, four_port: Bench) -> None:
     four_port.inventory.add_board("spare", "nRF54L15", dpidr=0x6BA02477, description="in the drawer")
     code, out, _ = cli("board", "list")
     lines = out.splitlines()
-    assert code == 0 and lines[0].split() == ["Board", "Chip", "Port", "Profiles", "Description"]
-    assert lines[1].split() == ["dk52-a", "nRF52833_xxAA", "swd4.0", "acme=nrf52833"]
-    assert lines[3].split() == ["spare", "nRF54L15", "-", "in", "the", "drawer"]
+    assert code == 0 and lines[0].split() == ["Board", "Chip", "Port", "Spec", "Tags", "Description"]
+    assert lines[1].split() == ["dk52-a", "nRF52833_xxAA", "swd4.0", "nrf52833dk"]
+    assert lines[2].split() == ["dk54-a", "nRF54L15", "swd4.1", "nrf54l15dk", "ci"]
+    assert lines[3].split() == ["spare", "nRF54L15", "-", "-", "in", "the", "drawer"]
     code, out, _ = cli("board", "show", "dk52-a")
     assert code == 0 and out.splitlines()[0] == "dk52-a"
     fields = dict(re.split(r"\s{2,}", line.strip(), maxsplit=1) for line in out.splitlines()[1:])
     assert fields["Chip"] == "nRF52833_xxAA" and fields["Device ID"] == "0000052a00000001"
     assert fields["Port"] == "swd4.0 (probe present)" and fields["Lease"] == "free"
+    assert fields["Spec"] == "nrf52833dk" and fields["Tags"] == "-"
     out = cli("board", "show", "spare")[1]
     assert "0x6BA02477" in out and "unplaced" in out
     other = Locks()
-    other.acquire(["port/swd4.0"], {"pid": 5, "project": "acme"})
-    assert "held by pid 5, project acme" in cli("board", "show", "dk52-a")[1]
+    other.acquire(["port/swd4.0"], {"pid": 5, "repo": "/src/acme"})
+    assert "held by pid 5, repo /src/acme" in cli("board", "show", "dk52-a")[1]
     data = json.loads(cli("board", "show", "dk52-a", "--json")[1])
-    assert data["placement"]["held"] and data["placement"]["holder"] == {"pid": 5, "project": "acme"}
+    assert data["placement"]["held"] and data["placement"]["holder"] == {"pid": 5, "repo": "/src/acme"}
+    assert (data["spec"], data["tags"]) == ("nrf52833dk", [])
     other.release()
     code, _, err = cli("board", "show", "nope")
     assert code == 1 and "no board nope" in err
@@ -251,9 +284,10 @@ def test_probe_show(cli: Cli, four_port: Bench) -> None:
     assert code == 0 and lines[0] == "swd4"
     assert lines[3].split() == ["On", "USB", "present"]
     assert lines[4].split() == ["Interfaces", *(f"1209:0001-{n}:{SERIAL}," for n in range(3)), f"1209:0001-3:{SERIAL}"]
-    assert ["swd4.1", "dk54-a", "nRF54L15", "acme=nrf54l15"] in [line.split() for line in lines]
+    assert ["Tags", "dut"] in [line.split() for line in lines]
+    assert ["swd4.1", "dk54-a", "nRF54L15", "nrf54l15dk", "ci"] in [line.split() for line in lines]
     data = json.loads(cli("probe", "show", "swd4", "--json")[1])
-    assert data["present"] is True and data["ports"] == 4 and data["profiles"] == {"esp32-swd": "dut"}
+    assert data["present"] is True and data["ports"] == 4 and data["tags"] == ["dut"]
     assert data["port_status"][2] == {"port": "swd4.2", "board": None, "held": False, "holder": None}
     assert len(data["interfaces"]) == 4
 
@@ -287,7 +321,7 @@ def test_json_edits(cli: Cli, world: World) -> None:
         "ports": 2,
         "manual": False,
         "description": "",
-        "profiles": {},
+        "tags": [],
     }
     assert json.loads(cli("probe", "set", "swd2", "--manual", "--json")[1])["manual"] is True
     board = json.loads(cli("board", "add", "b1", "--chip", "nRF52833_xxAA", "--at", "swd2.1", "--json")[1])
@@ -305,7 +339,7 @@ def test_json_edits(cli: Cli, world: World) -> None:
 def test_board_rename(cli: Cli, four_port: Bench) -> None:
     code, out, _ = cli("board", "rename", "dk52-a", "dk40-a")
     assert code == 0 and out == "Renamed board dk52-a to dk40-a.\n"
-    assert cli("which", "--project", "acme", "--profile", "nrf52833")[1].strip() == f"1209:0001-0:{SERIAL}"
+    assert cli("which", "--spec", "nrf52833dk")[1].strip() == f"1209:0001-0:{SERIAL}"
     other = Locks()
     other.acquire(["port/swd4.0"], {"pid": 5})
     code, _, err = cli("board", "rename", "dk40-a", "dk40-b")
@@ -320,6 +354,7 @@ def test_scan_json(cli: Cli, four_port: Bench, world: World) -> None:
     assert code == 1 and data["needs_attention"] == ["swd4.2"] and not data["dry_run"]
     by_port = {r["port"]: r for r in data["ports"]}
     assert by_port["swd4.0"]["outcome"] == "verified" and by_port["swd4.0"]["board"] == "dk52-a"
+    assert by_port["swd4.0"]["spec"] == "nrf52833dk" and by_port["swd4.2"]["spec"] is None
     assert by_port["swd4.2"]["outcome"] == "identify"
     code, _, err = cli("scan", "--json", "-i")
     assert code == 2 and "--json can't ask questions" in err
@@ -327,7 +362,9 @@ def test_scan_json(cli: Cli, four_port: Bench, world: World) -> None:
 
 def test_target_options(cli: Cli, four_port: Bench) -> None:
     code, _, err = cli("which", "--board", "dk52-a", "--probe", "swd4")
-    assert code == 2 and "exactly one of --profile, --board and --probe" in err
+    assert code == 2 and "give --spec and --tag (either or both), or --board, or --probe" in err
+    code, _, err = cli("which")
+    assert code == 2 and "give --spec and --tag" in err
     code, _, err = cli("run", "--board", "dk52-a")
     assert code == 2 and "nothing to run" in err
     code, out, _ = cli("run", "--board", "dk52-a", sys.executable, "-c", "print('no dashes')")
@@ -401,8 +438,8 @@ def test_scan_recorded_chip_isnt_shown_as_read(cli: Cli, four_port: Bench, world
     assert code == 1
     assert (
         "unknown board: STMicroelectronics STM32G03x/G04x, Cortex-M0+, 64 KB flash, 48 pins, "
-        "device ID 003600704e32500620373830; could be STM32G030C8, STM32G031C8, STM32G041C8 "
-        "(stm32g030-1 is recorded here)" in " ".join(out.split())
+        "device ID 003600704e32500620373830; could be STM32G030C8, STM32G031C8, STM32G041C8; "
+        "stm32g030-1 is recorded here" in " ".join(out.split())
     )
     (port,) = json.loads(cli("scan", "--json", "--dry-run", "swd4.3")[1])["ports"]
     assert port["read"]["chip"] is None and port["read"]["line"] == "STM32G03x/G04x"

@@ -465,6 +465,7 @@ name = "probectl"
 version = "0.1.0"
 source = { editable = "probectl" }
 dependencies = [
+    { name = "boardspec" },
     { name = "click" },
     { name = "pyusb" },
     { name = "rich" },
@@ -472,6 +473,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "boardspec", editable = "boardspec-py" },
     { name = "click", specifier = ">=8.5.1" },
     { name = "pyusb", specifier = ">=1.2" },
     { name = "rich", specifier = ">=15.0.0" },

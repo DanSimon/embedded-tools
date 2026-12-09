@@ -1,4 +1,4 @@
-"""Tests for `Bench`: leases by profile, board list, board and probe, selector resolution, availability, and guarded edits."""
+"""Tests for `Bench`: leases by spec and tags, board list, board and probe, selector resolution, availability, and guarded edits."""
 
 from __future__ import annotations
 
@@ -14,24 +14,24 @@ from probectl import (
     BoardTarget,
     Busy,
     Locks,
+    MatchTarget,
     NotFound,
     NotPresent,
     Overlap,
-    ProbeProfileTarget,
     ProbeRs,
+    ProbeTagTarget,
     ProbeTarget,
-    ProfileTarget,
 )
 from probectl.bench import run_env
 
-HOLDER = {"pid": 7, "host": "bench", "project": "esp32-swd"}
+HOLDER = {"pid": 7, "host": "bench", "repo": "/src/esp32-swd"}
 #: Selectors of the four-port probe's ports 0 (dk52-a) and 1 (dk54-a).
 SEL0 = f"1209:0001-0:{SERIAL}"
 SEL1 = f"1209:0001-1:{SERIAL}"
 
 
 def test_lease_profile_gets_board_and_selector(four_port: Bench) -> None:
-    with four_port.lease_profile("acme", "nrf54l15", {"project": "acme"}) as lease:
+    with four_port.lease_match(spec="nrf54l15dk", holder={"project": "acme"}) as lease:
         assert lease.board is not None and lease.board.name == "dk54-a"
         assert lease.selector == f"1209:0001-1:{SERIAL}"
         assert lease.names == ["port/swd4.1"]
@@ -39,30 +39,30 @@ def test_lease_profile_gets_board_and_selector(four_port: Bench) -> None:
     assert four_port.status() == []
 
 
-def test_profile_pool_takes_next_free_board(four_port: Bench, world: World) -> None:
+def test_match_pool_takes_next_free_board(four_port: Bench, world: World) -> None:
     world.target(f"1209:0001-2:{SERIAL}", "nRF54L", [0x54B, 0x1])
-    four_port.add_board("dk54-b", "nRF54L15", at=("swd4", 2), profiles={"acme": "nrf54l15"})
-    first = four_port.lease_profile("acme", "nrf54l15", {})
-    second = four_port.lease_profile("acme", "nrf54l15", {})
+    four_port.add_board("dk54-b", "nRF54L15", at=("swd4", 2), spec="nrf54l15dk")
+    first = four_port.lease_match(spec="nrf54l15dk", holder={})
+    second = four_port.lease_match(spec="nrf54l15dk", holder={})
     assert first.board is not None and second.board is not None
     assert (first.board.name, second.board.name) == ("dk54-a", "dk54-b")
-    with pytest.raises(Busy, match=r"no free acme nrf54l15 board: port/swd4.1 is in use.*port/swd4.2 is in use"):
-        four_port.lease_profile("acme", "nrf54l15", {})
+    with pytest.raises(Busy, match=r"no free nrf54l15dk board: port/swd4.1 is in use.*port/swd4.2 is in use"):
+        four_port.lease_match(spec="nrf54l15dk", holder={})
     first.release()
     second.release()
 
 
 def test_shared_board_one_lock(four_port: Bench) -> None:
-    """acme's nrf52833 board and esp32-swd's whole-probe lease exclude each other."""
-    with four_port.lease([ProbeProfileTarget("esp32-swd", "dut")], HOLDER) as probe_lease:
+    """A board pool's board and a whole-probe lease of its probe exclude each other."""
+    with four_port.lease([ProbeTagTarget({"dut"})], HOLDER) as probe_lease:
         pick = probe_lease.pick()
         assert pick.probe.name == "swd4" and pick.port is None
         assert {n: b.name for n, b in pick.boards.items()} == {0: "dk52-a", 1: "dk54-a"}
         assert sorted(probe_lease.names) == [f"port/swd4.{n}" for n in range(4)]
-        with pytest.raises(Busy, match="project esp32-swd"):
-            four_port.lease_profile("acme", "nrf52833", {})
-    with four_port.lease_profile("acme", "nrf52833", {}), pytest.raises(Busy):
-        four_port.lease([ProbeProfileTarget("esp32-swd", "dut")], HOLDER)
+        with pytest.raises(Busy, match="repo /src/esp32-swd"):
+            four_port.lease_match(spec="nrf52833dk", holder={})
+    with four_port.lease_match(spec="nrf52833dk", holder={}), pytest.raises(Busy):
+        four_port.lease([ProbeTagTarget({"dut"})], HOLDER)
 
 
 def test_lease_by_board_and_probe_port(four_port: Bench) -> None:
@@ -84,27 +84,27 @@ def test_lease_by_board_and_probe_port(four_port: Bench) -> None:
 
 
 def test_mixed_lease_rig_lock_and_pool(four_port: Bench) -> None:
-    target = ProfileTarget("acme", "nrf54l15")
+    target = MatchTarget("nrf54l15dk")
     with four_port.lease(["rig/nrf54l15", target, "rig/nrf54l15"], {}) as lease:
         assert sorted(lease.names) == ["port/swd4.1", "rig/nrf54l15"]
         assert list(lease.picks) == [target]
 
 
 def test_options(four_port: Bench, world: World) -> None:
-    profile = four_port.options(ProfileTarget("acme", "nrf54l15"))
+    profile = four_port.options(MatchTarget("nrf54l15dk"))
     assert [(o.key, sorted(o.locks)) for o in profile] == [("dk54-a", ["port/swd4.1"])]
     assert profile[0].pick.board is not None and profile[0].pick.port == 1
-    probe = four_port.options(ProbeProfileTarget("esp32-swd", "dut"))
+    probe = four_port.options(ProbeTagTarget({"dut"}))
     assert [(o.key, sorted(o.locks)) for o in probe] == [("swd4", [f"port/swd4.{n}" for n in range(4)])]
     assert {n: b.name for n, b in probe[0].pick.boards.items()} == {0: "dk52-a", 1: "dk54-a"}
     with pytest.raises(NotFound):
-        four_port.options(ProfileTarget("acme", "nrf5340"))
+        four_port.options(MatchTarget("nrf5340dk"))
     with pytest.raises(TypeError):
         four_port.options(BoardTarget("dk54-a"))  # type: ignore[arg-type]
     world.unplug(SERIAL)
     four_port.listed(refresh=True)
     with pytest.raises(NotPresent):
-        four_port.options(ProfileTarget("acme", "nrf54l15"))
+        four_port.options(MatchTarget("nrf54l15dk"))
 
 
 @pytest.fixture
@@ -164,7 +164,7 @@ def test_any_board_identity_is_its_boards_and_what(specs_bench: Bench) -> None:
 def test_any_board_mixes_with_label_pools(specs_bench: Bench) -> None:
     """A board found by label and by list is one lock: in one lease the two pools get a board each, and another
     lease holding it makes the list pool take its next board."""
-    label = ProfileTarget("acme", "nrf54l15")
+    label = MatchTarget("nrf54l15dk")
     specs = AnyBoardTarget(("dk54-a", "dk54-b"))
     with specs_bench.lease([label, specs], HOLDER) as lease:
         assert sorted(lease.names) == ["port/swd4.1", "port/swd4.2"]
@@ -199,13 +199,15 @@ def test_overlapping_board_pools_get_boards_of_their_own(specs_bench: Bench) -> 
 def test_probe_pool_shares_with_board_pools(four_port: Bench, world: World) -> None:
     """A probe pool may share a port with a board pool (a probe rig and a board rig on it), but two probe pools
     get probes of their own."""
-    probe = ProbeProfileTarget("esp32-swd", "dut")
-    board = ProfileTarget("acme", "nrf54l15")
+    probe = ProbeTagTarget({"dut"})
+    board = MatchTarget("nrf54l15dk")
     with four_port.lease([probe, board], HOLDER) as lease:
         assert lease.pick(board).port == 1 and lease.pick(probe).port is None
-    four_port.inventory.set_probe("swd4", profiles={"esp32-swd": "dut", "other": "dut"})
-    with pytest.raises(Overlap, match="no other dut probe of its own: swd4 is also wanted for the esp32-swd dut probe"):
-        four_port.lease([probe, ProbeProfileTarget("other", "dut")], HOLDER)
+    four_port.inventory.set_probe("swd4", add_tags={"other"})
+    with pytest.raises(
+        Overlap, match="no probe tagged dut, other of its own: swd4 is also wanted for the probe tagged dut"
+    ):
+        four_port.lease([probe, ProbeTagTarget({"dut", "other"})], HOLDER)
 
 
 def test_any_board_not_found_and_not_present(specs_bench: Bench, world: World) -> None:
@@ -222,7 +224,9 @@ def test_any_board_not_found_and_not_present(specs_bench: Bench, world: World) -
         specs_bench.options(target)
     assert specs_bench.blockers(target) == []
     specs_bench.probe_rs = ProbeRs("/nonexistent/probe-rs")
-    with pytest.raises(NotPresent, match=r"can't find boards \(dk54-a \(swd4.1\), dk54-b \(swd4.2\)\): probe-rs not"):
+    with pytest.raises(
+        NotPresent, match=r"can't find any board \(dk54-a \(swd4.1\), dk54-b \(swd4.2\)\): probe-rs not"
+    ):
         specs_bench.lease([target], HOLDER)
 
 
@@ -235,8 +239,8 @@ def test_any_board_pick_round_trips(specs_bench: Bench) -> None:
 
 
 def test_blockers(four_port: Bench, world: World) -> None:
-    profile = ProfileTarget("acme", "nrf54l15")
-    probe = ProbeProfileTarget("esp32-swd", "dut")
+    profile = MatchTarget("nrf54l15dk")
+    probe = ProbeTagTarget({"dut"})
     resources = ["rig/a", profile, probe, BoardTarget("dk52-a"), ProbeTarget("swd4", 3)]
     assert all(four_port.blockers(r) == [] for r in resources)
     with Locks(four_port.locks_dir) as other:
@@ -250,7 +254,7 @@ def test_blockers(four_port: Bench, world: World) -> None:
         assert four_port.status() == [("port/swd4.1", HOLDER), ("rig/a", HOLDER)]  # nothing taken by the lookups
     # A pool with a free candidate isn't blocked.
     world.target(f"1209:0001-2:{SERIAL}", "nRF54L", [0x54B, 0x1])
-    four_port.add_board("dk54-b", "nRF54L15", at=("swd4", 2), profiles={"acme": "nrf54l15"})
+    four_port.add_board("dk54-b", "nRF54L15", at=("swd4", 2), spec="nrf54l15dk")
     with Locks(four_port.locks_dir) as other:
         other.acquire(["port/swd4.1"], HOLDER)
         assert four_port.blockers(profile) == []
@@ -263,13 +267,13 @@ def test_blockers(four_port: Bench, world: World) -> None:
 
 
 def test_lookup_errors(four_port: Bench, world: World) -> None:
-    with pytest.raises(NotFound, match="no board labelled acme=nrf5340"):
-        four_port.lease_profile("acme", "nrf5340", {})
-    with pytest.raises(NotFound, match="no probe labelled esp32-swd=nope"):
-        four_port.lease([ProbeProfileTarget("esp32-swd", "nope")], {})
+    with pytest.raises(NotFound, match="no nrf5340dk board is placed on a non-manual probe"):
+        four_port.lease_match(spec="nrf5340dk", holder={})
+    with pytest.raises(NotFound, match="no probe tagged nope that isn't manual"):
+        four_port.lease([ProbeTagTarget({"nope"})], {})
     world.unplug(SERIAL)
-    with pytest.raises(NotPresent, match=r"no acme=nrf54l15 board is on a probe that's on USB: dk54-a \(swd4.1\)"):
-        four_port.lease_profile("acme", "nrf54l15", {})
+    with pytest.raises(NotPresent, match=r"no nrf54l15dk board is on a probe that's on USB: dk54-a \(swd4.1\)"):
+        four_port.lease_match(spec="nrf54l15dk", holder={})
     # A board named directly still leases, but its selector can't be resolved.
     with four_port.lease_board("dk54-a", {}) as lease, pytest.raises(NotPresent, match="isn't on USB"):
         _ = lease.selector
@@ -277,8 +281,8 @@ def test_lookup_errors(four_port: Bench, world: World) -> None:
 
 def test_pool_skips_absent_probes(four_port: Bench, world: World) -> None:
     four_port.inventory.add_probe("other", "1209:0001:GONE", ports=1)
-    four_port.add_board("dk54-0", "nRF54L15", at=("other", 0), profiles={"acme": "nrf54l15"})
-    with four_port.lease_profile("acme", "nrf54l15", {}) as lease:
+    four_port.add_board("dk54-0", "nRF54L15", at=("other", 0), spec="nrf54l15dk")
+    with four_port.lease_match(spec="nrf54l15dk", holder={}) as lease:
         assert lease.board is not None and lease.board.name == "dk54-a"
 
 
@@ -290,26 +294,26 @@ def test_single_interface_probe(four_port: Bench, world: World) -> None:
         assert lease.selector == f"1209:0001:{SERIAL}"
     with four_port.lease_board("dk54-a", {}) as lease, pytest.raises(NotPresent, match="shows one interface"):
         _ = lease.selector
-    with four_port.lease([ProbeProfileTarget("esp32-swd", "dut")], {}) as lease:
+    with four_port.lease([ProbeTagTarget({"dut"})], {}) as lease:
         assert lease.selector == f"1209:0001:{SERIAL}"
 
 
 def test_available(four_port: Bench, world: World) -> None:
-    assert four_port.available("acme", profile="nrf54l15")
-    assert not four_port.available("acme", profile="nrf5340")
-    assert four_port.available("esp32-swd", probe_profile="dut")
-    assert not four_port.available("acme", probe_profile="dut")
+    assert four_port.available(MatchTarget("nrf54l15dk"))
+    assert not four_port.available(MatchTarget("nrf5340dk"))
+    assert four_port.available(ProbeTagTarget({"dut"}))
+    assert not four_port.available(ProbeTagTarget({"dut", "acme"}))
     world.unplug(SERIAL)
     four_port.listed(refresh=True)
-    assert not four_port.available("acme", profile="nrf54l15")
-    assert not four_port.available("esp32-swd", probe_profile="dut")
+    assert not four_port.available(MatchTarget("nrf54l15dk"))
+    assert not four_port.available(ProbeTagTarget({"dut"}))
 
 
 def test_available_without_probe_rs(four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROBECTL_PROBE_RS", "/nonexistent/probe-rs")
     fresh = Bench.open()
     assert fresh.listed() == []
-    assert not fresh.available("acme", profile="nrf54l15")
+    assert not fresh.available(MatchTarget("nrf54l15dk"))
 
 
 def test_probe_rs_failure_is_a_bench_error() -> None:
@@ -373,13 +377,13 @@ def test_run_env_adds_the_pick(four_port: Bench) -> None:
 def test_missing_probe_rs_is_reported(four_port: Bench) -> None:
     """Without probe-rs, nothing is present, and the bench says why rather than blaming USB."""
     four_port.probe_rs = ProbeRs("/nonexistent/probe-rs")
-    assert not four_port.available("acme", profile="nrf54l15")
+    assert not four_port.available(MatchTarget("nrf54l15dk"))
     assert four_port.probe_rs_error is not None and "probe-rs not found" in four_port.probe_rs_error
     assert "probe-rs not found" in four_port.not_listed_reason()
-    with pytest.raises(NotPresent, match=r"can't find acme=nrf54l15 boards .*probe-rs not found"):
-        four_port.lease([ProfileTarget("acme", "nrf54l15")], HOLDER)
-    with pytest.raises(NotPresent, match=r"can't find esp32-swd=dut probes .*probe-rs not found"):
-        four_port.lease([ProbeProfileTarget("esp32-swd", "dut")], HOLDER)
+    with pytest.raises(NotPresent, match=r"can't find any nrf54l15dk board .*probe-rs not found"):
+        four_port.lease([MatchTarget("nrf54l15dk")], HOLDER)
+    with pytest.raises(NotPresent, match=r"can't find any probe tagged dut .*probe-rs not found"):
+        four_port.lease([ProbeTagTarget({"dut"})], HOLDER)
     four_port.probe_rs = ProbeRs()
     assert four_port.listed(refresh=True)
     assert four_port.probe_rs_error is None
@@ -387,9 +391,7 @@ def test_missing_probe_rs_is_reported(four_port: Bench) -> None:
 
 def test_pick_round_trips_by_name(four_port: Bench) -> None:
     """A pick another process rebuilds from `to_dict` has the same probe, port, boards and selector, and no lock."""
-    with four_port.lease(
-        [ProfileTarget("acme", "nrf54l15"), ProbeProfileTarget("esp32-swd", "dut")], HOLDER, wait=False
-    ) as lease:
+    with four_port.lease([MatchTarget("nrf54l15dk"), ProbeTagTarget({"dut"})], HOLDER, wait=False) as lease:
         pass
     board_pick, probe_pick = lease.picks.values()
     assert board_pick.locks == {"port/swd4.1"}

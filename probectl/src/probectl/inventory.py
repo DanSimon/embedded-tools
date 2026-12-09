@@ -1,4 +1,4 @@
-"""The bench inventory: a SQLite database of probes, boards, where each board is placed, and profile labels.
+"""The bench inventory: a SQLite database of probes, boards, where each board is placed, boards' specs, and tags.
 
 This layer only reads and writes the database and enforces its rules. Taking leases around placement changes is
 `Bench`'s job.
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,8 +21,12 @@ from probectl.probe_rs import Selector, normalize_device_id
 
 #: What a probe or board name may contain. Names become lock names (`port/<probe>.<n>`), so no dots.
 NAME_RE = re.compile(r"[A-Za-z0-9_+\-]+")
-#: What a project or profile label may contain.
-LABEL_RE = re.compile(r"[A-Za-z0-9_.+\-]+")
+#: What a tag may contain.
+TAG_RE = re.compile(r"[A-Za-z0-9_.+\-]+")
+#: What a spec name may contain: boardspec's rule for a spec's name.
+SPEC_RE = re.compile(r"[A-Za-z0-9_.+\-]+")
+#: The `profiles` project whose label holds a board's spec, for probectl 0.1.0 clients (see `MIGRATIONS`).
+SPEC_PROJECT = "boardspec"
 
 #: The schema's format. Every probectl of the same format can read and write a database of that format, whatever
 #: its revision. A change that older probectl versions can't work with starts a new format, and is never applied on
@@ -64,6 +68,22 @@ CREATE TABLE profiles (
   PRIMARY KEY (kind, owner, project)
 );
 """
+#: Revision 3: a board's spec, and tags on boards and probes. A board's spec starts as its `boardspec=` label.
+SPECS_AND_TAGS = f"""
+ALTER TABLE boards ADD COLUMN spec TEXT;
+CREATE TABLE board_tags (
+  board TEXT NOT NULL REFERENCES boards ON DELETE CASCADE ON UPDATE CASCADE,
+  tag   TEXT NOT NULL,
+  PRIMARY KEY (board, tag)
+);
+CREATE TABLE probe_tags (
+  probe TEXT NOT NULL REFERENCES probes ON DELETE CASCADE ON UPDATE CASCADE,
+  tag   TEXT NOT NULL,
+  PRIMARY KEY (probe, tag)
+);
+UPDATE boards SET spec = (SELECT label FROM profiles
+  WHERE kind = 'board' AND owner = boards.name AND project = '{SPEC_PROJECT}');
+"""
 #: Additive steps within the format: `MIGRATIONS[i]` takes revision `BASE_REVISION + i` to the next. probectl applies
 #: them on open, and versions that predate a step must keep working on the result, so a step only adds:
 #:
@@ -74,7 +94,10 @@ CREATE TABLE profiles (
 #:   version's rename or removal carries over.
 #:
 #: Code reads columns by name and names the columns it inserts, so it tolerates what a later revision adds.
-MIGRATIONS: list[str] = []
+#:
+#: probectl 0.1.0 reads labels from the `profiles` table, which this code doesn't read. It keeps the rows that 0.1.0
+#: relies on right: a board's spec as its `boardspec=` label, and an owner's rows through renames and removals.
+MIGRATIONS: list[str] = [SPECS_AND_TAGS]
 #: The revision this code writes.
 REVISION = BASE_REVISION + len(MIGRATIONS)
 #: How a format and revision are stored in SQLite's `user_version`: `format * VERSION_BASE + revision`.
@@ -104,21 +127,20 @@ def check_name(kind: str, name: str) -> str:
     return name
 
 
-def check_profiles(profiles: Mapping[str, str]) -> dict[str, str]:
-    """Validate a `project → label` map. An empty label means "remove this project's label"."""
-    for project, label in profiles.items():
-        if not LABEL_RE.fullmatch(project) or (label and not LABEL_RE.fullmatch(label)):
-            raise BenchError(f"invalid profile {project}={label}: use letters, digits and _.+-")
-    return dict(profiles)
+def check_tags(tags: Iterable[str]) -> frozenset[str]:
+    """Return `tags` as a set if each is a valid tag, else raise `BenchError`."""
+    found = frozenset(tags)
+    for tag in sorted(found):
+        if not TAG_RE.fullmatch(tag):
+            raise BenchError(f"invalid tag {tag!r}: use letters, digits and _.+-")
+    return found
 
 
-def parse_profile(text: str) -> tuple[str, str]:
-    """Parse `PROJECT=LABEL` (or `PROJECT=` to remove the label)."""
-    project, sep, label = text.partition("=")
-    if not sep or not project:
-        raise BenchError(f"invalid profile {text!r}: expected PROJECT=LABEL")
-    check_profiles({project.strip(): label.strip()})
-    return project.strip(), label.strip()
+def check_spec(spec: str) -> str:
+    """Return `spec` if it's a valid spec name, else raise `BenchError`."""
+    if not SPEC_RE.fullmatch(spec):
+        raise BenchError(f"invalid spec name {spec!r}: use letters, digits and _.+-")
+    return spec
 
 
 def port_name(probe: str, port: int) -> str:
@@ -149,10 +171,10 @@ class Probe:
     #: `VID:PID:SERIAL`, without an interface number.
     selector: str
     ports: int
-    #: Only used when named, never found by profile.
+    #: Only used when named, never found by tag.
     manual: bool
     description: str = ""
-    profiles: dict[str, str] = field(default_factory=dict)
+    tags: frozenset[str] = field(default_factory=frozenset)
 
     def port_name(self, port: int) -> str:
         """`swd4.0` for port 0."""
@@ -190,11 +212,13 @@ class Board:
     #: The chip's unique ID, lowercase hex.
     device_id: str | None = None
     description: str = ""
-    profiles: dict[str, str] = field(default_factory=dict)
     placement: Placement | None = None
     #: What scan read: the vendor's device code (ROM-table part number) and the flash size in KB.
     device_code: int | None = None
     flash_kb: int | None = None
+    #: The name of the board's spec: what kind of board it is.
+    spec: str | None = None
+    tags: frozenset[str] = field(default_factory=frozenset)
 
 
 def _connect(path: Path | None) -> sqlite3.Connection:
@@ -280,17 +304,15 @@ class Inventory:
 
     # Reads
 
-    def _profiles(self, kind: str) -> dict[str, dict[str, str]]:
-        found: dict[str, dict[str, str]] = {}
-        for row in self._conn.execute(
-            "SELECT owner, project, label FROM profiles WHERE kind = ? ORDER BY project", (kind,)
-        ):
-            found.setdefault(row["owner"], {})[row["project"]] = row["label"]
-        return found
+    def _tags(self, kind: str) -> dict[str, frozenset[str]]:
+        found: dict[str, set[str]] = {}
+        for row in self._conn.execute(f"SELECT {kind} AS owner, tag FROM {kind}_tags"):
+            found.setdefault(row["owner"], set()).add(row["tag"])
+        return {owner: frozenset(tags) for owner, tags in found.items()}
 
     def probes(self) -> list[Probe]:
         """Every probe, by name."""
-        profiles = self._profiles("probe")
+        tags = self._tags("probe")
         return [
             Probe(
                 r["name"],
@@ -298,7 +320,7 @@ class Inventory:
                 r["ports"],
                 bool(r["manual"]),
                 r["description"] or "",
-                profiles.get(r["name"], {}),
+                tags.get(r["name"], frozenset()),
             )
             for r in self._conn.execute("SELECT * FROM probes ORDER BY name")
         ]
@@ -312,7 +334,7 @@ class Inventory:
 
     def boards(self) -> list[Board]:
         """Every board, by name, with its placement."""
-        profiles = self._profiles("board")
+        tags = self._tags("board")
         rows = self._conn.execute(
             "SELECT b.*, p.probe, p.port, p.placed_at, p.verified_at FROM boards b "
             "LEFT JOIN placements p ON p.board = b.name ORDER BY b.name"
@@ -327,10 +349,11 @@ class Inventory:
                     r["dpidr"],
                     r["device_id"],
                     r["description"] or "",
-                    profiles.get(r["name"], {}),
                     placement,
                     r["device_code"],
                     r["flash_kb"],
+                    r["spec"],
+                    tags.get(r["name"], frozenset()),
                 )
             )
         return boards
@@ -356,33 +379,48 @@ class Inventory:
                 return board
         return None
 
-    def find_boards(self, project: str, profile: str) -> list[Board]:
-        """Placed boards labelled `profile` for `project`, on non-manual probes, by name."""
+    def find_boards(self, spec: str | None = None, tags: Iterable[str] = ()) -> list[Board]:
+        """Placed boards on non-manual probes, by name, with the spec `spec` (when given) and every tag in `tags`."""
+        wanted = frozenset(tags)
         manual = {p.name for p in self.probes() if p.manual}
         return [
             b
             for b in self.boards()
-            if b.profiles.get(project) == profile and b.placement is not None and b.placement.probe not in manual
+            if (spec is None or b.spec == spec)
+            and wanted <= b.tags
+            and b.placement is not None
+            and b.placement.probe not in manual
         ]
 
-    def find_probes(self, project: str, profile: str) -> list[Probe]:
-        """Non-manual probes labelled `profile` for `project`, by name."""
-        return [p for p in self.probes() if not p.manual and p.profiles.get(project) == profile]
+    def find_probes(self, tags: Iterable[str]) -> list[Probe]:
+        """Non-manual probes with every tag in `tags`, by name."""
+        wanted = frozenset(tags)
+        return [p for p in self.probes() if not p.manual and wanted <= p.tags]
 
     # Edits
 
-    def _set_profiles(self, conn: sqlite3.Connection, kind: str, owner: str, profiles: Mapping[str, str]) -> None:
-        for project, label in check_profiles(profiles).items():
-            if label:
-                conn.execute(
-                    "INSERT INTO profiles (kind, owner, project, label) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT (kind, owner, project) DO UPDATE SET label = excluded.label",
-                    (kind, owner, project, label),
-                )
-            else:
-                conn.execute(
-                    "DELETE FROM profiles WHERE kind = ? AND owner = ? AND project = ?", (kind, owner, project)
-                )
+    def _set_tags(
+        self, conn: sqlite3.Connection, kind: str, owner: str, add: Iterable[str], remove: Iterable[str] = ()
+    ) -> None:
+        for tag in sorted(check_tags(remove)):
+            conn.execute(f"DELETE FROM {kind}_tags WHERE {kind} = ? AND tag = ?", (owner, tag))
+        for tag in sorted(check_tags(add)):
+            conn.execute(f"INSERT OR IGNORE INTO {kind}_tags ({kind}, tag) VALUES (?, ?)", (owner, tag))
+
+    def _set_spec(self, conn: sqlite3.Connection, board: str, spec: str | None) -> None:
+        if spec:
+            check_spec(spec)
+        conn.execute("UPDATE boards SET spec = ? WHERE name = ?", (spec or None, board))
+        if spec:
+            conn.execute(
+                "INSERT INTO profiles (kind, owner, project, label) VALUES ('board', ?, ?, ?) "
+                "ON CONFLICT (kind, owner, project) DO UPDATE SET label = excluded.label",
+                (board, SPEC_PROJECT, spec),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM profiles WHERE kind = 'board' AND owner = ? AND project = ?", (board, SPEC_PROJECT)
+            )
 
     def add_probe(
         self,
@@ -392,7 +430,7 @@ class Inventory:
         ports: int = 1,
         manual: bool = False,
         description: str = "",
-        profiles: Mapping[str, str] | None = None,
+        tags: Iterable[str] = (),
     ) -> Probe:
         """Add a probe. Its selector must name a serial, and not include an interface number."""
         check_name("probe", name)
@@ -409,7 +447,7 @@ class Inventory:
                 "INSERT INTO probes (name, selector, ports, manual, description) VALUES (?, ?, ?, ?, ?)",
                 (name, base, ports, int(manual), description or None),
             )
-            self._set_profiles(conn, "probe", name, profiles or {})
+            self._set_tags(conn, "probe", name, tags)
         return self.probe(name)
 
     def set_probe(
@@ -420,9 +458,11 @@ class Inventory:
         ports: int = UNSET,
         manual: bool = UNSET,
         description: str = UNSET,
-        profiles: Mapping[str, str] | None = None,
+        add_tags: Iterable[str] = (),
+        remove_tags: Iterable[str] = (),
     ) -> Probe:
-        """Change a probe's fields. A port count can't drop below a port that has a board on it."""
+        """Change a probe's fields, and add and remove tags. A port count can't drop below a port that has a board on
+        it."""
         self.probe(name)
         with self._write() as conn:
             if selector is not UNSET:
@@ -446,7 +486,7 @@ class Inventory:
                 conn.execute("UPDATE probes SET manual = ? WHERE name = ?", (int(manual), name))
             if description is not UNSET:
                 conn.execute("UPDATE probes SET description = ? WHERE name = ?", (description or None, name))
-            self._set_profiles(conn, "probe", name, profiles or {})
+            self._set_tags(conn, "probe", name, add_tags, remove_tags)
         return self.probe(name)
 
     def remove_probe(self, name: str) -> None:
@@ -464,9 +504,10 @@ class Inventory:
         dpidr: int | None = None,
         device_id: str | None = None,
         description: str = "",
-        profiles: Mapping[str, str] | None = None,
         device_code: int | None = None,
         flash_kb: int | None = None,
+        spec: str | None = None,
+        tags: Iterable[str] = (),
     ) -> Board:
         """Add an unplaced board."""
         check_name("board", name)
@@ -481,7 +522,9 @@ class Inventory:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (name, chip, dpidr, device, description or None, device_code, flash_kb),
             )
-            self._set_profiles(conn, "board", name, profiles or {})
+            if spec:
+                self._set_spec(conn, name, spec)
+            self._set_tags(conn, "board", name, tags)
         return self.board(name)
 
     def _check_device_id(self, conn: sqlite3.Connection, device_id: str | None, board: str) -> str | None:
@@ -504,11 +547,14 @@ class Inventory:
         dpidr: int | None = UNSET,
         device_id: str | None = UNSET,
         description: str = UNSET,
-        profiles: Mapping[str, str] | None = None,
         device_code: int | None = UNSET,
         flash_kb: int | None = UNSET,
+        spec: str | None = UNSET,
+        add_tags: Iterable[str] = (),
+        remove_tags: Iterable[str] = (),
     ) -> Board:
-        """Change a board's fields (not its placement). `device_id=None` clears it."""
+        """Change a board's fields (not its placement), and add and remove tags. `device_id=None` and `spec=None`
+        clear them."""
         self.board(name)
         with self._write() as conn:
             if chip is not UNSET:
@@ -525,11 +571,13 @@ class Inventory:
                 )
             if description is not UNSET:
                 conn.execute("UPDATE boards SET description = ? WHERE name = ?", (description or None, name))
-            self._set_profiles(conn, "board", name, profiles or {})
+            if spec is not UNSET:
+                self._set_spec(conn, name, spec)
+            self._set_tags(conn, "board", name, add_tags, remove_tags)
         return self.board(name)
 
     def rename_board(self, name: str, new: str) -> Board:
-        """Rename a board, keeping its fields, labels and placement."""
+        """Rename a board, keeping its fields, tags and placement."""
         check_name("board", new)
         self.board(name)
         if new == name:

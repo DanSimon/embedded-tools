@@ -88,7 +88,7 @@ class World:
 
 @pytest.fixture(autouse=True)
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    """An empty fake bench, an empty inventory and lock dir, and no project from the environment."""
+    """An empty fake bench, an empty inventory and lock dir, and no specs directory from the environment."""
     fake = tmp_path / "bin" / "probe-rs"
     fake.parent.mkdir()
     fake.write_text(
@@ -100,7 +100,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     monkeypatch.setenv("FAKE_PROBE_RS_LOG", str(tmp_path / "probe-rs.log"))
     monkeypatch.setenv("PROBECTL_DB", str(tmp_path / "data" / "bench.db"))
     monkeypatch.setenv("PROBECTL_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.delenv("PROBECTL_PROJECT", raising=False)
+    monkeypatch.delenv("BOARDSPEC_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(probectl.dap, "open_usb", opener(str(tmp_path / "world.json"), str(tmp_path / "probe-rs.log")))
     return World(tmp_path / "world.json", tmp_path / "probe-rs.log")
@@ -120,18 +120,17 @@ SERIAL = "SER4"
 
 @pytest.fixture
 def four_port(world: World, bench: Bench) -> Bench:
-    """A four-port probe `swd4` (labelled esp32-swd=dut) with an nRF52 on port 0 and an nRF54L on port 1.
+    """A four-port probe `swd4` (tagged dut) with an nRF52 on port 0 and an nRF54L on port 1.
 
-    The inventory knows both boards by device ID: `dk52-a` (acme=nrf52833) and `dk54-a` (acme=nrf54l15).
+    The inventory knows both boards by device ID: `dk52-a` (spec nrf52833dk) and `dk54-a` (spec nrf54l15dk, tagged
+    ci).
     """
     world.probe(SERIAL, [0, 1, 2, 3])
     world.target(f"1209:0001-0:{SERIAL}", "nRF52", [0x52A, 0x1], chip="nRF52833_xxAA")
     world.target(f"1209:0001-1:{SERIAL}", "nRF54L", [0x54A, 0x1])
-    bench.inventory.add_probe("swd4", f"1209:0001:{SERIAL}", ports=4, profiles={"esp32-swd": "dut"})
-    bench.add_board(
-        "dk52-a", "nRF52833_xxAA", at=("swd4", 0), device_id="0000052a00000001", profiles={"acme": "nrf52833"}
-    )
-    bench.add_board("dk54-a", "nRF54L15", at=("swd4", 1), device_id="0000054a00000001", profiles={"acme": "nrf54l15"})
+    bench.inventory.add_probe("swd4", f"1209:0001:{SERIAL}", ports=4, tags={"dut"})
+    bench.add_board("dk52-a", "nRF52833_xxAA", at=("swd4", 0), device_id="0000052a00000001", spec="nrf52833dk")
+    bench.add_board("dk54-a", "nRF54L15", at=("swd4", 1), device_id="0000054a00000001", spec="nrf54l15dk", tags={"ci"})
     return bench
 
 

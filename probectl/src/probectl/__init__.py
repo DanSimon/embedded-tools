@@ -8,19 +8,29 @@ from probectl.bench import (
     Bench,
     BoardTarget,
     Lease,
+    MatchTarget,
     Option,
     Pick,
-    ProbeProfileTarget,
+    ProbeTagTarget,
     ProbeTarget,
-    ProfileTarget,
     Resource,
     Target,
 )
 from probectl.errors import BenchError, NotFound, NotPresent
 from probectl.inventory import UNSET, Board, Inventory, Placement, Probe, parse_port
-from probectl.locks import Busy, Holder, Locks, OnWait, Overlap, Pool, describe_holder, holder_info
+from probectl.locks import (
+    Busy,
+    Holder,
+    Locks,
+    OnWait,
+    Overlap,
+    Pool,
+    describe_holder,
+    holder_info,
+    holder_name,
+    repo_and_worktree,
+)
 from probectl.probe_rs import Attach, ListedProbe, ProbeRs, ProbeRsError, Selector
-from probectl.project import find_project
 from probectl.scan import AddProbe, ExistingBoard, Found, Identify, Identity, NewBoard, PortResult, ScanReport, scan
 
 __all__ = [
@@ -42,6 +52,7 @@ __all__ = [
     "Lease",
     "ListedProbe",
     "Locks",
+    "MatchTarget",
     "NewBoard",
     "NotFound",
     "NotPresent",
@@ -53,18 +64,18 @@ __all__ = [
     "Pool",
     "PortResult",
     "Probe",
-    "ProbeProfileTarget",
     "ProbeRs",
     "ProbeRsError",
+    "ProbeTagTarget",
     "ProbeTarget",
-    "ProfileTarget",
     "Resource",
     "ScanReport",
     "Selector",
     "Target",
     "describe_holder",
-    "find_project",
     "holder_info",
+    "holder_name",
     "parse_port",
+    "repo_and_worktree",
     "scan",
 ]

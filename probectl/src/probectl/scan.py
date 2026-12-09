@@ -11,7 +11,7 @@ names it could be and a suggested board name.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from probectl.bench import Bench
@@ -90,7 +90,8 @@ class NewBoard:
     name: str
     chip: str
     description: str = ""
-    profiles: Mapping[str, str] = field(default_factory=dict)
+    spec: str | None = None
+    tags: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,8 @@ class PortResult:
     found: Found | None = None
     #: Why the target's debug port looks locked, if it does (`Identity.locked`).
     locked: str | None = None
+    #: The spec of `board`, as the inventory has it after the scan.
+    spec: str | None = None
 
 
 @dataclass
@@ -477,16 +480,24 @@ def scan(
             )
         finally:
             locks.release()
-    _settle_moves(report)
+    _settle_moves(report, bench)
+    specs = {b.name: b.spec for b in bench.boards()}
+    report.ports = [replace(r, spec=specs.get(r.board)) if r.board else r for r in report.ports]
     return report
 
 
-def _settle_moves(report: ScanReport) -> None:
+def _named(board: Board) -> str:
+    """The board's name with its spec, as scan's messages name it: `nrf52833-3 (alti5_1)`."""
+    return f"{board.name} ({board.spec})" if board.spec else board.name
+
+
+def _settle_moves(report: ScanReport, bench: Bench) -> None:
     """A board recorded on a silent port that scan then found elsewhere: say so, instead of "no answer"."""
     moved = {r.board: r.port for r in report.ports if r.outcome in ("moved", "identified") and r.board}
     for i, r in enumerate(report.ports):
         if r.outcome == "no-answer" and r.board in moved:
-            report.ports[i] = PortResult(r.port, "empty", f"nothing answers ({r.board} is on {moved[r.board]} now)")
+            board = _named(bench.inventory.board(r.board))
+            report.ports[i] = PortResult(r.port, "empty", f"nothing answers; {board} is on {moved[r.board]} now")
 
 
 def _scan_port(
@@ -508,7 +519,7 @@ def _scan_port(
     except NotPresent as e:
         return PortResult(name, "unreachable", str(e))
     recorded = inv.board_at(probe.name, port)
-    kept = f" ({recorded.name} is recorded here)" if recorded else ""
+    kept = f"; {_named(recorded)} is recorded here" if recorded else ""
     board = recorded.name if recorded else None
     if bench.inaccessible(selector):
         return PortResult(name, "error", f"no permission to open the probe: {PERMISSION_HINT}{kept}", board)
@@ -524,8 +535,8 @@ def _scan_port(
             if not dry_run:
                 bench.unplace(recorded.name, locks=locks, holder=holder)
             verb = "would unplace" if dry_run else "unplaced"
-            return PortResult(name, "cleared", f"nothing answers; {verb} {recorded.name}", recorded.name, True)
-        return PortResult(name, "no-answer", f"nothing answers, but {recorded.name} is recorded here", recorded.name)
+            return PortResult(name, "cleared", f"nothing answers; {verb} {_named(recorded)}", recorded.name, True)
+        return PortResult(name, "no-answer", f"nothing answers, but {_named(recorded)} is recorded here", recorded.name)
 
     device_id, read_as = reading.device_id, reading.read_as
     same = recorded is not None and _could_be(reading, recorded)
@@ -543,7 +554,7 @@ def _scan_port(
                 if not dry_run:
                     inv.mark_verified(known.name)
                     _fill_in(bench, known, reading.identity)
-                return PortResult(name, "verified", f"{known.name} (device ID {device_id})", known.name)
+                return PortResult(name, "verified", f"{_named(known)}, device ID {device_id}", known.name)
             return _move(bench, locks, found, known, dry_run, holder)
     elif recorded is not None and same:
         locked = reading.identity.locked
@@ -552,7 +563,7 @@ def _scan_port(
             if family_of(chip) or reading.identity.family
             else f"can't read a {chip or 'unknown chip'}'s device ID"
         )
-        return PortResult(name, "unverified", f"{recorded.name}, unverified ({why})", recorded.name, locked=locked)
+        return PortResult(name, "unverified", f"{_named(recorded)}, unverified ({why})", recorded.name, locked=locked)
 
     return _identify(bench, locks, found, identify, dry_run, holder, chip_names)
 
@@ -638,19 +649,19 @@ def _fill_in(bench: Bench, board: Board, identity: Identity) -> None:
 
 def _move(bench: Bench, locks: Locks, found: Found, known: Board, dry_run: bool, holder: Holder) -> PortResult:
     origin = f"from {known.placement.port_name}" if known.placement else "from the drawer"
-    displaced = f", unplacing {found.recorded.name}" if found.recorded and found.recorded.name != known.name else ""
+    displaced = f", unplacing {_named(found.recorded)}" if found.recorded and found.recorded.name != known.name else ""
     if dry_run:
         return PortResult(
-            found.port_name, "moved", f"would move {known.name} here {origin}{displaced}", known.name, True
+            found.port_name, "moved", f"would move {_named(known)} here {origin}{displaced}", known.name, True
         )
     try:
         bench.place(known.name, found.probe.name, found.port, locks=locks, holder=holder, verified=True)
         _fill_in(bench, known, found.identity)
     except Busy as e:
         return PortResult(
-            found.port_name, "blocked", f"{known.name} is here, but can't move it {origin}: {e}", known.name
+            found.port_name, "blocked", f"{_named(known)} is here, but can't move it {origin}: {e}", known.name
         )
-    return PortResult(found.port_name, "moved", f"moved {known.name} here {origin}{displaced}", known.name, True)
+    return PortResult(found.port_name, "moved", f"moved {_named(known)} here {origin}{displaced}", known.name, True)
 
 
 def _could_be_board(board: Board, identity: Identity) -> bool:
@@ -690,7 +701,7 @@ def _identify(
     found = replace(found, candidates=chips, suggested_name=suggest_name(default_chip, (b.name for b in inv.boards())))
     what = _describe(found)
     could = _could_be_text(chips)
-    recorded = f" ({found.recorded.name} is recorded here)" if found.recorded else ""
+    recorded = f"; {_named(found.recorded)} is recorded here" if found.recorded else ""
     locked = ident.locked
     if dry_run or identify is None:
         return PortResult(
@@ -717,7 +728,8 @@ def _identify(
                 answer.chip,
                 device_id=found.device_id,
                 description=answer.description,
-                profiles=answer.profiles,
+                spec=answer.spec,
+                tags=answer.tags,
                 dpidr=ident.dpidr,
                 device_code=ident.device_code,
                 flash_kb=ident.flash_kb,
@@ -735,4 +747,6 @@ def _identify(
         )
     except BenchError as e:
         return PortResult(found.port_name, "blocked", f"couldn't record it: {e}", locked=locked)
-    return PortResult(found.port_name, "identified", f"{verb} {board} ({what})", board, True, locked=locked)
+    return PortResult(
+        found.port_name, "identified", f"{verb} {_named(inv.board(board))}: {what}", board, True, locked=locked
+    )

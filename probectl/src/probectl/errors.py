@@ -8,7 +8,7 @@ class BenchError(Exception):
 
 
 class NotFound(BenchError):
-    """No inventory entry matches: an unknown name, or no board with a project's profile."""
+    """No inventory entry matches: an unknown name, or no board or probe with the spec and tags asked for."""
 
 
 class NotPresent(BenchError):

@@ -29,11 +29,12 @@ def test_moves_known_board(four_port: Bench, world: World) -> None:
     world.target(SEL.format(3), "nRF54L", [0x54A, 0x1])
     report = scan(four_port)
     assert outcomes(report)["swd4.3"] == "moved"
-    assert "moved dk54-a here from swd4.1" in report.ports[3].message
+    assert "moved dk54-a (nrf54l15dk) here from swd4.1" in report.ports[3].message
+    assert report.ports[3].spec == "nrf54l15dk"
     placement = four_port.inventory.board("dk54-a").placement
     assert placement is not None and placement.port == 3
     assert outcomes(report)["swd4.1"] == "empty"
-    assert report.ports[1].message == "nothing answers (dk54-a is on swd4.3 now)"
+    assert report.ports[1].message == "nothing answers; dk54-a (nrf54l15dk) is on swd4.3 now"
 
 
 def test_swapped_boards(four_port: Bench, world: World) -> None:
@@ -66,19 +67,21 @@ def test_identify_new_board(four_port: Bench, world: World) -> None:
 
     def identify(found: Found, candidates: object) -> NewBoard:
         asked.append(found)
-        return NewBoard("dk54-c", found.chip or "?", "spare", {"widget": "widget5_1"})
+        return NewBoard("dk54-c", found.chip or "?", "spare", "widget5_1", frozenset({"ci"}))
 
     report = scan(four_port, identify=identify)
     assert outcomes(report)["swd4.2"] == "identified"
+    assert report.ports[2].message.startswith("added new board dk54-c (widget5_1): nRF54L15")
+    assert report.ports[2].spec == "widget5_1"
     board = four_port.inventory.board("dk54-c")
-    assert board.device_id == "0000077700000001" and board.profiles == {"widget": "widget5_1"}
+    assert board.device_id == "0000077700000001" and (board.spec, board.tags) == ("widget5_1", {"ci"})
     assert board.placement is not None and board.placement.port == 2
     assert [f.port_name for f in asked] == ["swd4.2"]
     assert asked[0].chip == "nRF54L15"
 
 
 def test_identify_existing_board_stores_its_id(four_port: Bench, world: World) -> None:
-    four_port.inventory.add_board("old54", "nRF54L15", profiles={"acme": "nrf54l15"})
+    four_port.inventory.add_board("old54", "nRF54L15", spec="nrf54l15dk")
     world.target(SEL.format(2), "nRF54L", [0x888, 0x1])
     seen: list[list[str]] = []
 
@@ -99,7 +102,7 @@ def test_locked_nrf52_keeps_recorded_board(four_port: Bench, world: World) -> No
     report = scan(four_port)
     assert outcomes(report)["swd4.0"] == "unverified"
     locked = "debug port most likely locked: AP 0 isn't a MEM-AP (IDR 0x23000000)"
-    assert report.ports[0].message == f"dk52-a, unverified ({locked})"
+    assert report.ports[0].message == f"dk52-a (nrf52833dk), unverified ({locked})"
     assert report.ports[0].locked == locked
     assert four_port.inventory.board_at("swd4", 0).name == "dk52-a"  # type: ignore[union-attr]
     world.target(SEL.format(3), "nRF52", None)
@@ -117,7 +120,7 @@ def test_locked_nrf54l_keeps_recorded_board(four_port: Bench, world: World) -> N
     world.target(SEL.format(1), "nRF54L", None)
     report = scan(four_port, ["swd4.1"])
     assert outcomes(report) == {"swd4.1": "unverified"}
-    assert report.ports[0].message == f"dk54-a, unverified ({APPROTECT})"
+    assert report.ports[0].message == f"dk54-a (nrf54l15dk), unverified ({APPROTECT})"
     assert report.ports[0].locked == APPROTECT
     assert not [c for c in world.calls() if c.startswith(("info", "read"))]
 
@@ -128,7 +131,7 @@ def test_locked_nrf54l_isnt_the_recorded_nrf52(four_port: Bench, world: World) -
     report = scan(four_port, ["swd4.0"])
     assert outcomes(report) == {"swd4.0": "identify"}
     assert report.ports[0].message == (
-        f"unknown board: nRF54L15, {APPROTECT}; could be nRF54L15 (dk52-a is recorded here)"
+        f"unknown board: nRF54L15, {APPROTECT}; could be nRF54L15; dk52-a (nrf52833dk) is recorded here"
     )
     found = report.ports[0].found
     assert found is not None and found.chip == "nRF54L15" and found.suggested_name == "nrf54l15-1"
@@ -165,8 +168,8 @@ def test_other_vendors_chip_replaces_recorded_board(four_port: Bench, world: Wor
     report = scan(four_port)
     assert outcomes(report)["swd4.0"] == "identify"
     assert (
-        "unknown STMicroelectronics chip, device code 0x413, Cortex-M0+, device ID unreadable (dk52-a is recorded here)"
-        in report.ports[0].message
+        "unknown STMicroelectronics chip, device code 0x413, Cortex-M0+, device ID unreadable; "
+        "dk52-a (nrf52833dk) is recorded here" in report.ports[0].message
     )
     assert not [c for c in world.calls() if c.startswith("read")]  # no Nordic ID read tried
 
@@ -307,7 +310,7 @@ def g0(four_port: Bench, world: World) -> Bench:
 def test_verifies_stm32g0_by_uid(g0: Bench, world: World) -> None:
     report = scan(g0, ["swd4.3"])
     assert outcomes(report) == {"swd4.3": "verified"}
-    assert report.ports[0].message == "g030-a (device ID 003600704e32500620373830)"
+    assert report.ports[0].message == "g030-a, device ID 003600704e32500620373830"
     assert [c for c in world.calls() if not c.startswith("list")] == [f"dap {SEL.format(3)}"]
     board = g0.inventory.board("g030-a")
     assert (board.dpidr, board.device_code, board.flash_kb) == (0x0BC11477, 0x466, 64)
@@ -354,7 +357,7 @@ def test_another_stm32g0_isnt_the_recorded_one(g0: Bench, world: World, model: d
     world.stm32g0(SEL.format(3), None, **model)
     report = scan(g0, ["swd4.3"])
     assert outcomes(report) == {"swd4.3": "identify"}
-    assert "(g030-a is recorded here)" in report.ports[0].message
+    assert "; g030-a is recorded here" in report.ports[0].message
 
 
 def test_chip_list(world: World) -> None:
@@ -459,7 +462,7 @@ def test_unknown_vendor_isnt_read_as_nordic(four_port: Bench, world: World) -> N
     assert outcomes(report) == {"swd4.0": "identify", "swd4.2": "identify"}
     assert (
         report.ports[0].message
-        == "unknown board: unknown chip, Cortex-M3, device ID unreadable (dk52-a is recorded here)"
+        == "unknown board: unknown chip, Cortex-M3, device ID unreadable; dk52-a (nrf52833dk) is recorded here"
     )
     assert report.ports[1].message == "unknown board: unknown chip, Cortex-M3, device ID unreadable"
     assert four_port.inventory.board_with_device_id("deadbeef12345678") is None
@@ -492,7 +495,7 @@ def test_inaccessible_probe_is_an_error(four_port: Bench, world: World) -> None:
     report = scan(four_port, clear_empty=True)
     assert outcomes(report) == {f"swd4.{n}": "error" for n in range(4)}
     assert report.ports[0].message.startswith("no permission to open the probe: this user needs read-write access")
-    assert report.ports[0].message.endswith("(dk52-a is recorded here)")
+    assert report.ports[0].message.endswith("; dk52-a (nrf52833dk) is recorded here")
     assert [r.port for r in report.errors] == [f"swd4.{n}" for n in range(4)]
     assert four_port.inventory.board("dk52-a").placement is not None
     assert not [c for c in world.calls() if not c.startswith("list")]  # nothing tried
