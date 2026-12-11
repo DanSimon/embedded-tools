@@ -561,3 +561,58 @@ def test_adding_a_probe_under_a_taken_name_is_a_warning(four_port: Bench, world:
     report = scan(four_port, add_probe=lambda base, entries: ("swd4", False))
     assert report.warnings == ["didn't add probe 1209:0001:NEW1: probe swd4 already exists"]
     assert list(report.unknown) == ["1209:0001:NEW1"]
+
+
+RPI = "Raspberry Pi Trading Ltd"
+
+
+@pytest.fixture
+def rp2040(four_port: Bench, world: World) -> Bench:
+    """`four_port` plus an RP2040 on port 2, recorded there as `rp2040-1` with core 0's DPIDR."""
+    world.target(SEL.format(2), "RP2040", None, designer=RPI)
+    four_port.add_board("rp2040-1", "RP2040", at=("swd4", 2), dpidr=0x0BC12477)
+    return four_port
+
+
+def test_rp2040_keeps_recorded_board(rp2040: Bench, world: World) -> None:
+    """An RP2040, known by its TARGETID, on the port its board is recorded on stays there, unverified (it has no
+    device ID), in one direct attach."""
+    report = scan(rp2040, ["swd4.2"])
+    assert outcomes(report) == {"swd4.2": "unverified"}
+    assert report.ports[0].message == "rp2040-1, unverified (RP2040 has no device ID)"
+    assert [c for c in world.calls() if not c.startswith("list")] == [f"dap {SEL.format(2)}"]
+
+
+def test_clear_empty_leaves_an_rp2040_alone(rp2040: Bench, world: World) -> None:
+    report = scan(rp2040, ["swd4.2"], clear_empty=True)
+    assert outcomes(report) == {"swd4.2": "unverified"}
+    placement = rp2040.inventory.board("rp2040-1").placement
+    assert placement is not None and placement.port == 2
+
+
+def test_new_rp2040_is_identified(four_port: Bench, world: World) -> None:
+    """An unrecorded RP2040 goes to identify as one, and once added is kept on later scans."""
+    world.target(SEL.format(2), "RP2040", None, designer=RPI)
+    report = scan(four_port, ["swd4.2"], dry_run=True)
+    assert outcomes(report) == {"swd4.2": "identify"}
+    assert report.ports[0].message == "unknown board: RP2040, no device ID; could be RP2040"
+    found = report.ports[0].found
+    assert found is not None and found.candidates == ("RP2040",) and found.chip == "RP2040"
+    assert found.suggested_name == "rp2040-1"
+    assert (found.identity.vendor, found.identity.device_code, found.identity.family) == (RPI, 0x1002, "RP2040")
+
+    def identify(found: Found, candidates: object) -> NewBoard:
+        return NewBoard(found.suggested_name or "?", found.chip or "?")
+
+    assert outcomes(scan(four_port, ["swd4.2"], identify=identify)) == {"swd4.2": "identified"}
+    board = four_port.inventory.board("rp2040-1")
+    assert (board.chip, board.dpidr, board.device_code, board.device_id) == ("RP2040", 0x0BC12477, 0x1002, None)
+    assert outcomes(scan(four_port, ["swd4.2"])) == {"swd4.2": "unverified"}
+
+
+def test_rp2040_isnt_the_recorded_nrf52(four_port: Bench, world: World) -> None:
+    """An RP2040 where an nRF52833 is recorded: its TARGETID rules that board out."""
+    world.target(SEL.format(0), "RP2040", None, designer=RPI)
+    report = scan(four_port, ["swd4.0"])
+    assert outcomes(report) == {"swd4.0": "identify"}
+    assert report.ports[0].message.endswith("could be RP2040; dk52-a (nrf52833dk) is recorded here")

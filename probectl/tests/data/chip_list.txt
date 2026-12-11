@@ -13,6 +13,10 @@ nRF54L Series
     Variants:
         nRF54L15
         nRF54LM20A
+RP2040
+    Variants:
+        RP2040
+        RP2040_SELFDEBUG
 STM32G0 Series
     Variants:
         STM32G030C6

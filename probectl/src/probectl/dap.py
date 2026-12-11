@@ -3,7 +3,8 @@ in one attach and without probe-rs.
 
 Read-only, SWD and ADIv5 only, through MEM-AP 0. Memory reads first check that AP 0 is a MEM-AP with access to the
 system, since a locked chip's disabled AP can acknowledge reads and return junk; on a locked chip, a vendor's control
-access port (`chips.CTRL_APS`) may still say what it is. The caller holds the port's lease.
+access port (`chips.CTRL_APS`) may still say what it is. On a multidrop chip probectl knows (`chips.MULTIDROP`),
+attach selects the debug port to read through with TARGETSEL. The caller holds the port's lease.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from probectl.chips import ARM, CTRL_APS, CtrlAp, vendor_name
+from probectl.chips import ARM, CTRL_APS, MULTIDROP, CtrlAp, Multidrop, multidrop_of, targetid_designer, vendor_name
 from probectl.probe_rs import PERMISSION_HINT, Selector
 
 # CMSIS-DAP command IDs.
@@ -30,11 +31,16 @@ DAP_SWD_CONFIGURE = 0x13
 #: DAP_Info ID for the probe's packet size.
 INFO_PACKET_SIZE = 0xFF
 
-# DP registers (bank 0) and AP registers.
+# DP registers (bank 0, unless banked as below) and AP registers.
 DP_DPIDR = 0x0
 DP_ABORT = 0x0
 DP_CTRL_STAT = 0x4
 DP_SELECT = 0x8
+#: TARGETID and DLPIDR: DP address 0x4 in DP banks 2 and 3 (SELECT.DPBANKSEL, DPv2).
+DP_BANK_TARGETID = 2
+DP_BANK_DLPIDR = 3
+#: The SWD request byte of a TARGETSEL write (DP address 0xC), with its start, parity, stop and park bits.
+TARGETSEL_REQUEST = 0x99
 AP_CSW = 0x00
 AP_TAR = 0x04
 AP_DRW = 0x0C
@@ -59,6 +65,26 @@ CPUID = 0xE000ED00
 CLOCK_HZ = 1_000_000
 #: JTAG-to-SWD switch: ≥50 ones, 0xE79E LSB first, ≥50 ones, then idle.
 SWITCH_SEQUENCE = bytes([0xFF] * 7 + [0x9E, 0xE7] + [0xFF] * 7 + [0x00])
+
+
+def _bits(*fields: tuple[int, int]) -> tuple[int, bytes]:
+    """Pack `(value, bit count)` fields, each LSB first, into a bit count and the bytes DAP_SWJ_Sequence sends."""
+    value = count = 0
+    for v, n in fields:
+        value |= (v & ((1 << n) - 1)) << count
+        count += n
+    return count, value.to_bytes((count + 7) // 8, "little")
+
+
+# The dormant and multidrop sequences are ADIv5.2's (ARM IHI0031).
+#: JTAG-to-dormant: ≥5 cycles high (≥50 here, so also an SWD line reset), then 0x33BBBBBA, 31 bits.
+TO_DORMANT = _bits(((1 << 56) - 1, 56), (0x33BBBBBA, 31))
+#: The 128-bit selection alert that wakes a dormant SWJ-DP.
+SELECTION_ALERT = 0x19BC0EA2_E3DDAFE9_86852D95_6209F392
+#: Dormant-to-SWD: ≥8 cycles high, the selection alert, 4 cycles low, then the SWD activation code 0x1A.
+TO_SWD = _bits((0xFF, 8), (SELECTION_ALERT, 128), (0, 4), (0x1A, 8))
+#: SWD line reset: ≥50 cycles high, then idle (≥2 cycles low).
+LINE_RESET = _bits(((1 << 56) - 1, 56), (0, 8))
 #: How many times to poll CTRL/STAT for the power-up acknowledgement.
 POWER_UP_POLLS = 100
 #: How deep the ROM-table walk goes below the AP's table.
@@ -217,6 +243,10 @@ class Dap:
         #: Whether attach requested debug power-up, which close withdraws.
         self._powered = False
         self.dpidr: int | None = None
+        #: The DP's TARGETID (DPv2), if one was read.
+        self.targetid: int | None = None
+        #: The multidrop chip whose debug port attach selected, if it did.
+        self.multidrop: Multidrop | None = None
         #: Whether AP 0 has been checked to be a MEM-AP with access to the system, since attach.
         self._mem_ap_checked = False
 
@@ -232,11 +262,40 @@ class Dap:
             raise DapError(f"{what} failed")
 
     def attach(self) -> int:
-        """Connect in SWD mode, switch the target to SWD, read the DPIDR and power up debug (until `close`). Returns
-        the DPIDR.
+        """Connect in SWD mode, switch the target to SWD, read the DPIDR (and on DPv2, TARGETID) and power up debug
+        (until `close`). Returns the DPIDR.
 
-        Raises `NoTarget` when nothing answers the DPIDR read.
+        On a multidrop chip in `chips.MULTIDROP`, the debug port that answered isn't powered up: attach selects the
+        chip's own with TARGETSEL, and checks that it answers as that one. A port where nothing answers is tried as
+        each multidrop chip too.
+
+        Raises `NoTarget` when nothing answers the DPIDR read, and `DapError` when a selected debug port isn't the one
+        asked for.
         """
+        self.dpidr = self.targetid = self.multidrop = None
+        self._connect()
+        self._swj((len(SWITCH_SEQUENCE) * 8, SWITCH_SEQUENCE), "the line reset")
+        try:
+            dpidr = self.dp_read(DP_DPIDR)
+        except DapError as e:
+            if not any(self._selects(chip) for chip in MULTIDROP):
+                raise NoTarget(f"nothing answers ({e})") from None
+        else:
+            self.dpidr = dpidr
+            self._clear_errors()
+            if dpidr >> 12 & 0xF >= 2:
+                targetid = self._read_banked(DP_BANK_TARGETID)
+                multidrop = multidrop_of(targetid)
+                if multidrop is not None:
+                    try:
+                        self._select_target(multidrop)
+                    except NoTarget as e:  # a debug port did answer: not an empty port
+                        raise DapError(str(e)) from None
+                elif targetid & 1:  # bit 0 reads as one in an implemented TARGETID
+                    self.targetid = targetid
+        return self._power_up()
+
+    def _connect(self) -> None:
         info = self._command(bytes([DAP_INFO, INFO_PACKET_SIZE]))
         if len(info) >= 4 and info[1] == 2:
             self.packet_size = struct.unpack("<H", info[2:4])[0] or 64
@@ -247,15 +306,72 @@ class Dap:
         self._ok(bytes([DAP_SWJ_CLOCK]) + struct.pack("<I", CLOCK_HZ), "setting the SWD clock")
         self._ok(bytes([DAP_TRANSFER_CONFIGURE, 0]) + struct.pack("<HH", 0x40, 0), "configuring transfers")
         self._ok(bytes([DAP_SWD_CONFIGURE, 0]), "configuring SWD")
-        self._ok(bytes([DAP_SWJ_SEQUENCE, len(SWITCH_SEQUENCE) * 8 & 0xFF]) + SWITCH_SEQUENCE, "the line reset")
-        try:
-            self.dpidr = self.dp_read(DP_DPIDR)
-        except DapError as e:
-            raise NoTarget(f"nothing answers ({e})") from None
+
+    def _swj(self, sequence: tuple[int, bytes], what: str) -> None:
+        count, data = sequence
+        self._ok(bytes([DAP_SWJ_SEQUENCE, count & 0xFF]) + data, what)
+
+    def _clear_errors(self) -> None:
         # SELECT survives a line reset: zero it so CTRL/STAT is in DP bank 0 (and AP 0 bank 0 is selected).
         self.dp_write(DP_ABORT, ABORT_CLEAR)
         self.dp_write(DP_SELECT, 0)
         self._select = 0
+
+    def _read_banked(self, bank: int) -> int:
+        """Read DP address 0x4 in DP bank `bank`, then select bank 0 again."""
+        self.dp_write(DP_SELECT, bank)
+        self._select = None
+        try:
+            return self.dp_read(DP_CTRL_STAT)
+        finally:
+            self.dp_write(DP_SELECT, 0)
+            self._select = 0
+
+    def _select_target(self, chip: Multidrop) -> None:
+        """Wake the bus from dormant, select `chip`'s debug port with TARGETSEL and read its DPIDR, then check that its
+        TARGETID and DLPIDR name it.
+
+        Raises `NoTarget` if nothing answers, and `DapError` if what answers isn't that debug port.
+        """
+        self._swj(TO_DORMANT, "the JTAG-to-dormant sequence")
+        self._swj(TO_SWD, "the dormant-to-SWD wake-up")
+        self._swj(LINE_RESET, "the line reset")
+        self._targetsel(chip.targetsel)
+        try:
+            self.dpidr = self.dp_read(DP_DPIDR)
+        except DapError as e:
+            raise NoTarget(f"nothing answers as {chip.name} ({e})") from None
+        self._clear_errors()
+        targetid = self._read_banked(DP_BANK_TARGETID)
+        dlpidr = self._read_banked(DP_BANK_DLPIDR)
+        if not chip.matches(targetid) or dlpidr >> 28 != chip.instance:
+            raise DapError(
+                f"TARGETSEL {chip.targetsel:#010x} ({chip.name}) selected a debug port with TARGETID "
+                f"{targetid:#010x} and DLPIDR {dlpidr:#010x}"
+            )
+        self.targetid = targetid
+        self.multidrop = chip
+
+    def _selects(self, chip: Multidrop) -> bool:
+        """Select `chip`'s debug port (`_select_target`); False if nothing answers."""
+        try:
+            self._select_target(chip)
+        except NoTarget:
+            return False
+        return True
+
+    def _targetsel(self, value: int) -> None:
+        """Write TARGETSEL as one raw sequence: no debug port acknowledges it, so a DAP_Transfer would stop at the ACK.
+
+        The turnaround and ACK cycles are driven high, as no target drives them. Not DAP_SWD_Sequence: some probes
+        lose TARGETSEL split into its phases.
+        """
+        sequence = _bits((TARGETSEL_REQUEST, 8), (0x1F, 5), (value, 32), (value.bit_count() & 1, 1), (0, 2))
+        self._swj(sequence, "the TARGETSEL write")
+
+    def _power_up(self) -> int:
+        """Request debug power-up and wait for it. Returns the DPIDR."""
+        assert self.dpidr is not None
         self._mem_ap_checked = False
         self._powered = True
         self.dp_write(DP_CTRL_STAT, POWER_UP_REQ)
@@ -431,6 +547,8 @@ class Probed:
     locked: str | None = None
     #: The control access port read on a locked chip, if one answered.
     ctrl_ap: CtrlApRead | None = None
+    #: The DP's TARGETID, if it has one.
+    targetid: int | None = None
 
     @property
     def vendor_table(self) -> RomTable | None:
@@ -439,10 +557,13 @@ class Probed:
 
     @property
     def designers(self) -> tuple[str, ...]:
-        """The vendors named in the ROM tables, Arm left out, in walk order, or the control access port's."""
+        """The vendors named in the ROM tables, Arm left out, in walk order, then the control access port's and the
+        TARGETID's."""
         named = [t.vendor for t in self.rom_tables if t.vendor != ARM]
         if self.ctrl_ap is not None:
             named.append(self.ctrl_ap.ctrl_ap.designer)
+        if self.targetid is not None and (designer := targetid_designer(self.targetid)) is not None:
+            named.append(designer)
         return tuple(dict.fromkeys(named))
 
 
@@ -491,14 +612,14 @@ def read_ctrl_ap(dap: Dap) -> CtrlApRead | None:
 
 def probe_target(dap: Dap) -> Probed:
     """Read what identifies the target on an attached `Dap`: AP 0's IDR and BASE, the ROM tables and CPUID; or, if AP
-    0 can't read memory (`Locked`), why, and what a control access port says."""
+    0 can't read memory (`Locked`), why, and what a control access port says. The TARGETID is attach's."""
     assert dap.dpidr is not None, "attach first"
     ap_idr = dap.ap_read(0, AP_IDR)
     base = dap.ap_read(0, AP_BASE)
     try:
         dap.check_mem_ap()
     except Locked as e:
-        return Probed(dap.dpidr, ap_idr, base, (), None, e.reason, read_ctrl_ap(dap))
+        return Probed(dap.dpidr, ap_idr, base, (), None, e.reason, read_ctrl_ap(dap), dap.targetid)
     except DapError:
         pass  # not a verdict on the AP: the walk and CPUID read below try again
     tables: list[RomTable] = []
@@ -508,4 +629,4 @@ def probe_target(dap: Dap) -> Probed:
         cpuid: int | None = dap.read_at([CPUID])[0] or None
     except DapError:
         cpuid = None
-    return Probed(dap.dpidr, ap_idr, base, tuple(tables), cpuid)
+    return Probed(dap.dpidr, ap_idr, base, tuple(tables), cpuid, targetid=dap.targetid)

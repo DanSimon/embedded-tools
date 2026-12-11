@@ -200,7 +200,7 @@ class ProbeRs:
     def read_device_id(self, selector: str, chip: str) -> str | None:
         """Read the device ID of the chip on `selector`, attaching as `chip`. None if it can't be read."""
         family = family_of(chip)
-        if family is None:
+        if family is None or family.uid_address is None:
             return None
         try:
             words = self.read_words(selector, chip, family.uid_address, family.uid_words)
