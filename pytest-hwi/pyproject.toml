@@ -1,6 +1,6 @@
 [project]
 name = "pytest-hwi"
-version = "0.1.0"
+version = "0.2.0"
 description = "pytest plugin for hardware integration tests: rig fixtures, locks, ordering and commit statuses"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -8,8 +8,8 @@ license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 dependencies = [
     "pytest>=8",
-    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl",
-    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
+    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=boardspec-py",
 ]
 authors = [{ name = "Dan Simon", email = "287961+DanSimon@users.noreply.github.com" }]
 keywords = ["pytest", "hardware-in-the-loop", "hil", "embedded", "testing", "debug-probe", "probe-rs"]

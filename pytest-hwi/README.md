@@ -24,7 +24,7 @@ It's a plain pytest plugin: `pytest hwtests/`, `-k`, `-m` and IDEs work as usual
 
 ## Install
 
-Releases are tags on GitHub (`v0.1.0`, ...), and nothing is published to PyPI or crates.io: install from the git
+Releases are tags on GitHub (`v0.2.0`, ...), and nothing is published to PyPI or crates.io: install from the git
 repository at a tag. pytest-hwi brings probectl from the same tag. With uv:
 
 ```toml
@@ -32,27 +32,27 @@ repository at a tag. pytest-hwi brings probectl from the same tag. With uv:
 dev = ["pytest-hwi"]
 
 [tool.uv.sources]
-pytest-hwi = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", subdirectory = "pytest-hwi" }
+pytest-hwi = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", subdirectory = "pytest-hwi" }
 ```
 
-or `uv add --dev "pytest-hwi @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=pytest-hwi"`.
+or `uv add --dev "pytest-hwi @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=pytest-hwi"`.
 With pip:
 
 ```
-pip install "pytest-hwi @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=pytest-hwi"
+pip install "pytest-hwi @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=pytest-hwi"
 ```
 
 Parallel runs also need `pytest-xdist` (or the `xdist` extra:
-`"pytest-hwi[xdist] @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=pytest-hwi"`).
+`"pytest-hwi[xdist] @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=pytest-hwi"`).
 
 The `probectl` command for the whole machine, and the `boardspec` command (Rust 1.88 or later):
 
 ```
-uv tool install "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl"
-cargo install --locked --git https://github.com/DanSimon/embedded-tools --tag v0.1.0 boardspec
+uv tool install "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl"
+cargo install --locked --git https://github.com/DanSimon/embedded-tools --tag v0.2.0 boardspec
 ```
 
-A firmware build's `build.rs` uses the boardspec library with `tag = "v0.1.0"` (see
+A firmware build's `build.rs` uses the boardspec library with `tag = "v0.2.0"` (see
 [boardspec's README](../boardspec/README.md#install)).
 
 ### Machine setup

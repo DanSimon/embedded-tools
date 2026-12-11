@@ -93,7 +93,7 @@ wheels = [
 
 [[package]]
 name = "boardspec"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "boardspec-py" }
 dependencies = [
     { name = "pyyaml" },
@@ -140,7 +140,7 @@ wheels = [
 
 [[package]]
 name = "edeploy"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "edeploy" }
 dependencies = [
     { name = "boardspec" },
@@ -462,7 +462,7 @@ wheels = [
 
 [[package]]
 name = "probectl"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "probectl" }
 dependencies = [
     { name = "boardspec" },
@@ -506,7 +506,7 @@ wheels = [
 
 [[package]]
 name = "pytest-hwi"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "pytest-hwi" }
 dependencies = [
     { name = "boardspec" },

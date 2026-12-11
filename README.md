@@ -48,7 +48,7 @@ Most embedded tooling assumes one project targets one device through one debug p
 
 ## Install
 
-The six packages share one version and release together under one git tag (`v0.1.0`, ...). Nothing is published
+The six packages share one version and release together under one git tag (`v0.2.0`, ...). Nothing is published
 to PyPI or crates.io: each installs from this repository at the tag, from its own folder. See each package's
 Install section: [pytest-hwi](pytest-hwi/README.md#install), [probectl](probectl/README.md#install),
 [boardspec](boardspec/README.md#install), [boardspec-macros](boardspec-macros/README.md), [boardspec for Python](boardspec-py/README.md#install),

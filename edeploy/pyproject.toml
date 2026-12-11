@@ -1,6 +1,6 @@
 [project]
 name = "edeploy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Build a Rust firmware for a board spec, and flash it to a bench board under a probectl lease"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -11,8 +11,8 @@ keywords = ["embedded", "firmware", "deploy", "probe-rs", "cargo", "board"]
 dependencies = [
     "click>=8.5.1",
     "rich>=15.0.0",
-    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl",
-    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
+    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=boardspec-py",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

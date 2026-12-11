@@ -23,14 +23,14 @@ The CLI is built on click and rich. For what touches hardware, see "Hardware acc
 Releases are tags of the GitHub repository; nothing is published to PyPI. The command, from a tag:
 
 ```
-uv tool install "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl"
+uv tool install "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl"
 ```
 
 As a library dependency (uv):
 
 ```toml
 [tool.uv.sources]
-probectl = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", subdirectory = "probectl" }
+probectl = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", subdirectory = "probectl" }
 ```
 
 probectl needs [probe-rs](https://probe.rs/docs/getting-started/installation/) 0.32 on `PATH`. Direct reads from

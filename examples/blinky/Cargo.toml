@@ -27,12 +27,12 @@ embassy-nrf = { version = "0.11.0", features = ["defmt", "time"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime"] }
 panic-probe = { version = "1.0.0", features = ["print-defmt"] }
 # From this repository's working copy. A project elsewhere uses the release tag:
-# boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0" }
+# boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0" }
 boardspec-macros = { path = "../../boardspec-macros" }
 
 [build-dependencies]
 # From this repository's working copy. A project elsewhere uses the release tag:
-# boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", default-features = false }
+# boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", default-features = false }
 boardspec = { path = "../../boardspec", default-features = false }
 
 [profile.release]
