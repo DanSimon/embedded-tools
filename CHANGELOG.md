@@ -19,6 +19,8 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 - pytest-hwi: `BenchRig(tags=…)` for a board with every tag, alone or with `needs`, and `probe_tags=…` for a whole
   probe. `rig.spec` is set for any board rig whose board has a spec.
 - edeploy: a build's `tags` and `--tag` limit deploys to boards with those tags.
+- probectl: scan recognizes an RP2040 by its TARGETID, on CMSIS-DAP v2 probes. An RP2040 has no device ID, so a
+  board recorded on its port is kept unverified.
 
 ### Changed
 
@@ -28,6 +30,10 @@ and edeploy, which release together under one version and one tag (`v<version>`)
   `boardspec=` label. A `boardspec=` label that 0.1.0 sets after the upgrade doesn't become a spec: set specs with
   this version.
 - probectl: probectl depends on the Python boardspec package.
+- probectl: on a multidrop chip probectl knows (the RP2040), a direct attach selects the chip's debug port with
+  TARGETSEL. It used to attach to whichever of the RP2040's debug ports the bus was left on. When that was the Rescue
+  DP, scan took the chip for a locked one it didn't know, and requested debug power-up there, which resets the
+  RP2040 and holds it in its bootrom.
 - probectl, pytest-hwi, edeploy: lease holders record the repo and worktree in place of a project, and "held by"
   texts name the repo.
 - **Breaking**: pytest-hwi needs rigs and edeploy take boards by their spec in the inventory, with no project label.

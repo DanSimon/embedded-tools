@@ -15,7 +15,18 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from probectl.bench import Bench
-from probectl.chips import FAMILIES, Family, candidates, core_name, family_by_code, family_of, line_of
+from probectl.chips import (
+    FAMILIES,
+    Family,
+    candidates,
+    core_name,
+    family_by_code,
+    family_named,
+    family_of,
+    line_of,
+    targetid_designer,
+    targetid_part,
+)
 from probectl.dap import Dap, DapError, DapUnavailable, NoTarget, Probed, probe_target
 from probectl.errors import BenchError, NotPresent
 from probectl.inventory import UNSET, Board, Probe, parse_port, port_lock
@@ -28,9 +39,9 @@ class Identity:
     """What scan read about a chip, beyond its unique ID. Anything it couldn't read is None."""
 
     dpidr: int | None = None
-    #: The chip's vendor, from its ROM table (or what probe-rs names).
+    #: The chip's vendor, from its ROM table, else its TARGETID (or what probe-rs names).
     vendor: str | None = None
-    #: The vendor ROM table's part number (on STM32, the device code: 0x466).
+    #: The vendor ROM table's part number (on STM32, the device code: 0x466), else the TARGETID's.
     device_code: int | None = None
     #: The `chips` family the device code is in.
     family: str | None = None
@@ -247,6 +258,8 @@ def _read_probe_rs(bench: Bench, selector: str, recorded: Board | None) -> Readi
 
 
 def _uid(d: Dap, family: Family) -> str | None:
+    if family.uid_address is None:
+        return None
     try:
         return device_id_from_words(d.read_words(family.uid_address, family.uid_words))
     except DapError:
@@ -361,10 +374,14 @@ def _identity(dpidr: int | None, probed: Probed | None) -> Identity:
             locked = f"debug port locked ({ctrl.ctrl_ap.protection}); erase-all to unlock"
         return Identity(dpidr=dpidr, vendor=ctrl.ctrl_ap.designer, device_code=ctrl.part, locked=locked)
     table = probed.vendor_table
+    vendor, device_code = (table.vendor, table.part) if table else (None, None)
+    if table is None and probed.targetid is not None:  # a chip with only Arm's ROM table (RP2040)
+        vendor = targetid_designer(probed.targetid)
+        device_code = targetid_part(probed.targetid) if vendor else None
     return Identity(
         dpidr=dpidr,
-        vendor=table.vendor if table else None,
-        device_code=table.part if table else None,
+        vendor=vendor,
+        device_code=device_code,
         core=core_name(probed.cpuid) if probed.cpuid is not None else None,
     )
 
@@ -558,9 +575,12 @@ def _scan_port(
             return _move(bench, locks, found, known, dry_run, holder)
     elif recorded is not None and same:
         locked = reading.identity.locked
+        family = family_of(chip) or family_named(reading.identity.family)
         why = locked or (
-            "device ID unreadable"
-            if family_of(chip) or reading.identity.family
+            f"{family.name} has no device ID"
+            if family and family.uid_address is None
+            else "device ID unreadable"
+            if family
             else f"can't read a {chip or 'unknown chip'}'s device ID"
         )
         return PortResult(name, "unverified", f"{_named(recorded)}, unverified ({why})", recorded.name, locked=locked)
@@ -576,7 +596,9 @@ def describe_chip(found: Found) -> list[str]:
     looks locked in place of the device ID.
     """
     ident = found.identity
-    device = f"device ID {found.device_id}" if found.device_id else ident.locked or "device ID unreadable"
+    family = family_named(ident.family) or family_of(found.chip)
+    no_id = "no device ID" if family is not None and family.uid_address is None else "device ID unreadable"
+    device = f"device ID {found.device_id}" if found.device_id else ident.locked or no_id
     if found.chip and not chip_is_recorded(found):
         return [found.chip, device]
     if ident.line:

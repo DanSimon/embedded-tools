@@ -192,10 +192,16 @@ that are missing when it verifies one.
 | nRF52833, nRF52840, nRF54L15             | Nordic device code 0x00D, 0x008, 0x01C          | FICR `DEVICEID`            |                                 |
 | Other nRF51, nRF52, nRF53, nRF54L, nRF91 | probe-rs's detected chip, or Nordic's ROM table | FICR `DEVICEID`            |                                 |
 | STM32G0                                  | ST device code 0x466, 0x456, 0x460, 0x467       | 96-bit UID at `0x1FFF7590` | flash size, package (pin count) |
+| RP2040                                   | TARGETID 0x01002927 (part number 0x1002)        | none                       |                                 |
 
 A Nordic chip whose device code isn't in the table has its ID read as each Nordic family in turn. A chip whose
 vendor scan can't tell (no vendor ROM table, and probe-rs doesn't detect it) has no ID read at all: another
 vendor's chip can have RAM where a Nordic chip has its device ID.
+
+A chip with only Arm's ROM table, such as the RP2040's Cortex-M0+, is known by its debug port's TARGETID instead: the
+designer as the vendor, the part number as the device code. The RP2040 has no unique ID (a board's is in its QSPI
+flash, which can't be read without halting the core), so a board recorded on its port is kept unverified, and two
+RP2040 boards look alike to scan.
 
 Device IDs are stored as lowercase hex words in address order. Any other chip is reported by vendor, with its
 device code when it has one ("unknown STMicroelectronics chip, device code 0x413"), so it's clear what to add.
@@ -204,10 +210,10 @@ flash-size code and pin-count letter match what was read. On an STM32G030C8 that
 `STM32G031C8` and `STM32G041C8`: the chip can't tell G030, G031 and G041 apart.
 
 To add a family, add a `Family` to `FAMILIES` in `probectl/src/probectl/chips.py`: its vendor, probe-rs chip-name
-prefixes, device codes and the chip-name prefixes each covers (`lines`), the unique ID's address and length, and,
-if the chip has them, the flash-size and package words and a package-code-to-pin-letter map. A vendor whose chip
-names encode flash and pins needs a name decoder (`name_parts`; ST's is there). Measure the addresses on a real
-board: they move between series.
+prefixes, device codes and the chip-name prefixes each covers (`lines`), the unique ID's address and length (`None`
+for a chip without one), and, if the chip has them, the flash-size and package words and a package-code-to-pin-letter
+map. A vendor whose chip names encode flash and pins needs a name decoder (`name_parts`; ST's is there). A multidrop
+chip also needs a `Multidrop` entry in `MULTIDROP`. Measure the addresses on a real board: they move between series.
 
 ### Hardware access
 
@@ -219,10 +225,14 @@ that AP 0 is a MEM-AP with access to the system; if it isn't, the chip is taken 
 (AP 2 on an nRF54L: its APPROTECT status and part number) is read. Only ADIv5 targets on AP 0 are read this way. A
 port that can't be opened, or a probe that fails before the target is asked, falls back to probe-rs with a warning.
 
-Not supported yet: SWD targets that start dormant or share a multidrop bus, such as an RP2040 or RP2350 behind a
-Raspberry Pi Debug Probe. probectl sends only the JTAG-to-SWD switch, with no dormant wake-up and no TARGETSEL, so
-nothing answers and scan reports such a port as empty. Don't run `scan --clear-empty` on a bench with those boards:
-it would unplace them.
+Multidrop chips share one SWD bus between several debug ports, and a host selects one with a TARGETSEL write.
+Without one, an attach reaches whichever debug port the last host left the bus on, or none. probectl knows the chips
+in `MULTIDROP` in `probectl/src/probectl/chips.py` (the RP2040): when the debug port that answers reads one of their
+TARGETIDs, or nothing answers at all, it wakes the bus from dormant, selects the chip's debug port (core 0's, on an
+RP2040) and checks its TARGETID and DLPIDR before powering it up. The one that answered isn't powered up first: on
+an RP2040 it can be the Rescue DP, where a power-up request resets the chip. Other multidrop or dormant targets (the
+RP2350, say) aren't supported yet, and neither is multidrop through probe-rs, for probes probectl doesn't read
+directly.
 
 The `probe-rs` CLI is used for:
 

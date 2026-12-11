@@ -8,7 +8,9 @@ else), or another vendor's Cortex-M3 (`"family": "other"`, LPC17xx-like: only Ar
 `device_id` at `0x10000060`, where an nRF52's FICR has its device ID). `device_id` None locks it, as measured: an
 nRF52's AP 0 is disabled and acknowledges every read with `0x23000000`, an nRF54L's clears CSW.DeviceEn and every
 memory read faults, an ST chip's UID reads fault. An nRF54L also has Nordic's CTRL-AP (AP 2), locked or not, with its
-APPROTECT status and part number.
+APPROTECT status and part number. An RP2040 (`"family": "RP2040"`) is a multidrop target: a line reset alone reaches its
+Rescue DP (as when it was selected last), which has no APs and counts each power-up request as a reset; after the
+dormant wake-up, a line reset and a TARGETSEL for core 0, core 0's DP answers, with Arm's Cortex-M0+ ROM table.
 Every open is logged to `$FAKE_PROBE_RS_LOG` as `dap <selector>`; `$FAKE_DAP_CONNECT_FAILS` makes every probe refuse
 DAP_Connect, and an `"inaccessible"` probe can't be opened, as `UsbLink` says it.
 """
@@ -31,6 +33,15 @@ NORDIC_PARTS = {"nRF52": 0x00D, "nRF54L": 0x01C, "nRF53": 0x070, "nRF91": 0x090,
 ARM = (4, 0x3B)
 NORDIC = (2, 0x44)
 ST = (0, 0x20)
+#: The RP2040's TARGETID, and its DPIDRs: core 0's, and the Rescue DP's.
+RP2040_TARGETID = 0x01002927
+RP2040_DPIDR = 0x0BC12477
+RESCUE_DPIDR = 0x10212927
+#: SWJ bits, as sent: JTAG-to-dormant, and the selection alert with the SWD activation code that wakes a dormant DP.
+TO_DORMANT = format(0x33BBBBBA, "031b")[::-1]
+#: A TARGETSEL write's request header (0x99), as sent.
+TARGETSEL_REQUEST = format(0x99, "08b")[::-1]
+WAKE_TO_SWD = format(0x19BC0EA2_E3DDAFE9_86852D95_6209F392, "0128b")[::-1] + "0000" + format(0x1A, "08b")[::-1]
 
 
 #: What every AP 0 read returns on a locked nRF52 (measured on an nRF52833).
@@ -59,6 +70,13 @@ class Model:
         self.disabled_ap: int | None = None
         #: The registers of APs other than 0, by AP and address; any other reads as zero.
         self.aps: dict[int, dict[int, int]] = {}
+        #: TARGETID (None: reads as zero) and DLPIDR, in DP banks 2 and 3.
+        self.targetid: int | None = None
+        self.dlpidr = 0
+        #: Set on a multidrop target: the DP that answers a line reset without TARGETSEL, and the TARGETSEL bits 27:0
+        #: that select a DP (instance 0, this one, or 0xF, `rescue`).
+        self.rescue: Model | None = None
+        self.multidrop_id: int | None = None
         if cpuid is not None:
             self.memory[0xE000ED00] = cpuid
 
@@ -118,6 +136,14 @@ def model(target: dict[str, Any]) -> Model:
         else:
             m.words(FICR[family], uid)
         return m
+    if family == "RP2040":  # core 0's DP: an AHB-AP and Arm's Cortex-M0+ ROM table
+        m = Model(target.get("dpidr", RP2040_DPIDR), 0x04770031, 0xE00FF003, 0x410CC601)
+        m.component(0xE00FF000, ARM, 0x4C0, 1, [0xE000E000])
+        m.component(0xE000E000, ARM, 0x008, 0xE, [])
+        m.targetid, m.dlpidr, m.multidrop_id = RP2040_TARGETID, 0x00000001, RP2040_TARGETID
+        m.rescue = Model(RESCUE_DPIDR, 0, 0, None)
+        m.rescue.targetid, m.rescue.dlpidr = RP2040_TARGETID, 0xF0000001
+        return m
     if family == "other":  # Arm's own ROM table and a Cortex-M3, with SRAM from 0x10000000
         m = Model(target.get("dpidr", 0x4BA00477), 0x24770011, 0xE00FF003, 0x412FC230)
         m.component(0xE00FF000, ARM, 0x4C3, 1, [0xE000E000])
@@ -157,6 +183,16 @@ class FakeLink:
         self.closed = False
         #: Every command sent, for tests to check.
         self.commands: list[bytes] = []
+        #: A multidrop target's bus: "swd" (from power-on), "dormant", or "woken" (a DP answers once selected).
+        self.bus = "swd"
+        #: The DP instance the last TARGETSEL selected, if any; a line reset deselects it.
+        self.selected: int | None = None
+        #: Every TARGETSEL value written.
+        self.targetsels: list[int] = []
+        #: How many power-up requests reached the Rescue DP (each resets the chip).
+        self.rescue_resets = 0
+        self._wire = ""
+        self._ones = 0
 
     def transact(self, command: bytes) -> bytes:
         assert not self.closed
@@ -169,13 +205,55 @@ class FakeLink:
             return bytes([0, 0])
         if op == 0x02:
             return bytes([0x02, 1 if command[1] in (0, 1) and not self.connect_fails else 0])
-        if op in (0x03, 0x04, 0x11, 0x12, 0x13):
+        if op == 0x12:
+            count = command[1] or 256
+            bits = "".join(format(b, "08b")[::-1] for b in command[2:])[:count]
+            if bits.startswith(TARGETSEL_REQUEST):
+                self._targetsel(bits)
+            else:
+                self._swj(bits)
+            return bytes([op, 0])
+        if op in (0x03, 0x04, 0x11, 0x13):
             return bytes([op, 0])
         if op == 0x05:
             response = self._transfers(command)
             assert len(response) <= self.packet_size
             return response
         return bytes([0xFF])
+
+    def _swj(self, bits: str) -> None:
+        for bit in bits:
+            self._wire = (self._wire + bit)[-len(WAKE_TO_SWD) :]
+            self._ones = self._ones + 1 if bit == "1" else 0
+            if self._ones == 50:  # a line reset
+                self.selected = None
+            if self._wire.endswith(TO_DORMANT):
+                self.bus = "dormant"
+            elif self.bus == "dormant" and self._wire.endswith(WAKE_TO_SWD):
+                self.bus = "woken"
+
+    def _targetsel(self, bits: str) -> None:
+        """A TARGETSEL write sent as an SWJ sequence: the request, 5 turnaround and ACK cycles, the data and parity."""
+        value = int(bits[13:45][::-1], 2)
+        assert int(bits[45]) == value.bit_count() & 1, "TARGETSEL parity"
+        self.targetsels.append(value)
+        self._wire, self._ones = "", 0
+        m = self.model
+        if m is not None and m.multidrop_id is not None and self.bus == "woken":
+            matches = value & 0x0FFFFFFF == m.multidrop_id & 0x0FFFFFFF
+            self.selected = value >> 28 if matches else None
+
+    def _dp(self) -> Model | None:
+        """The model whose DP answers: on a multidrop target, the Rescue DP before the bus is woken, and the selected
+        DP after."""
+        m = self.model
+        if m is None or m.rescue is None:
+            return m
+        if self.bus == "swd":
+            return m.rescue
+        if self.bus != "woken" or self.selected is None:
+            return None
+        return {0x0: m, 0xF: m.rescue}.get(self.selected)
 
     def _transfers(self, command: bytes) -> bytes:
         count = command[2]
@@ -196,22 +274,30 @@ class FakeLink:
         return bytes([0x05, done, 1]) + bytes(data)
 
     def _one(self, req: int, value: int | None) -> tuple[int, int | None]:
-        m = self.model
+        m = self._dp()
         if m is None:
             return 7, None
         reg = (req >> 2 & 3) << 2
         if not req & 1:  # DP
-            ctrl_stat = reg == 0x4 and self.select & 0xF == 0
+            bank = self.select & 0xF
+            ctrl_stat = reg == 0x4 and bank == 0
             if value is None:
                 if reg == 0x0:
                     return 1, m.dpidr
                 if ctrl_stat:
                     acks = 0xA0000000 if self.ctrl & 0x50000000 == 0x50000000 else 0
                     return 1, self.ctrl | acks | (0x20 if self.sticky else 0)
+                if reg == 0x4 and bank == 2:
+                    return 1, m.targetid or 0
+                if reg == 0x4 and bank == 3:
+                    return 1, m.dlpidr
                 return 1, 0
             if reg == 0x0:
                 if value & 0x1E:
                     self.sticky = False
+            elif ctrl_stat and self.model is not None and m is self.model.rescue:
+                if value & 0x10000000:  # CDBGPWRUPREQ
+                    self.rescue_resets += 1
             elif ctrl_stat:
                 self.ctrl = value
             elif reg == 0x8:

@@ -7,7 +7,7 @@ import errno
 
 import pytest
 
-from fake_dap import LOCKED_NRF52_AP, FakeLink, model
+from fake_dap import LOCKED_NRF52_AP, RP2040_DPIDR, RP2040_TARGETID, FakeLink, model
 from probectl.chips import core_name, vendor_name
 from probectl.dap import Dap, DapError, DapUnavailable, Locked, NoTarget, UsbLink, probe_target
 
@@ -42,8 +42,67 @@ def test_attach_resets_a_stale_dp_bank() -> None:
 
 
 def test_nothing_answers() -> None:
+    """A port where nothing answers is tried as each multidrop chip before it's taken as empty."""
+    link = FakeLink(None)
     with pytest.raises(NoTarget):
-        attached(None)
+        Dap(link).attach()
+    assert link.targetsels == [RP2040_TARGETID]
+
+
+def rp2040() -> dict[str, object]:
+    return {"family": "RP2040", "device_id": None}
+
+
+def test_attach_selects_rp2040_core_0() -> None:
+    """On an RP2040, where a plain line reset reaches only the Rescue DP, attach selects core 0's DP and reads its
+    DPIDR and TARGETID."""
+    d, link = attached(rp2040())
+    assert (d.dpidr, d.targetid) == (RP2040_DPIDR, RP2040_TARGETID)
+    assert d.multidrop is not None and d.multidrop.name == "RP2040"
+    assert link.targetsels == [0x01002927] and link.ctrl == 0x50000000
+
+
+def test_rescue_dp_is_never_powered_up() -> None:
+    """A power-up request to the RP2040's Rescue DP resets the chip: attach, the identification reads and close never
+    send it one."""
+    d, link = attached(rp2040())
+    probed = probe_target(d)
+    d.close()
+    assert link.rescue_resets == 0
+    assert probed.vendor_table is None and probed.designers == ("Raspberry Pi Trading Ltd",)
+    assert probed.targetid == RP2040_TARGETID
+    assert probed.cpuid is not None and core_name(probed.cpuid) == "Cortex-M0+"
+
+
+def test_rp2040_without_its_rescue_dp() -> None:
+    """With no DP selected on a woken bus, nothing answers a plain line reset, and attach still selects core 0."""
+    link = FakeLink(model(rp2040()))
+    link.bus = "woken"
+    d = Dap(link)
+    assert d.attach() == RP2040_DPIDR
+    assert link.rescue_resets == 0 and link.ctrl == 0x50000000
+
+
+def test_selected_dp_must_be_the_one_asked_for() -> None:
+    """A DP that answers the TARGETSEL with another TARGETID isn't powered up: attach raises."""
+    link = FakeLink(model(rp2040()))
+    assert link.model is not None
+    link.model.targetid = 0x02002927
+    with pytest.raises(DapError, match="selected a debug port with TARGETID 0x02002927"):
+        Dap(link).attach()
+    assert link.ctrl == 0 and link.rescue_resets == 0
+
+
+def test_dpv2_target_attaches_without_targetsel() -> None:
+    """A DPv2 target whose TARGETID isn't a multidrop chip's attaches through the DP that answered, and its TARGETID
+    is kept."""
+    link = FakeLink(model({"family": "nRF54L", "device_id": [0x54A, 0x1]}))
+    assert link.model is not None
+    link.model.targetid = 0x00001289  # Nordic's designer code
+    d = Dap(link)
+    assert d.attach() == 0x6BA02477
+    assert d.targetid == 0x00001289 and d.multidrop is None
+    assert link.targetsels == [] and link.ctrl == 0x50000000
 
 
 def test_read_words_and_select_caching() -> None:

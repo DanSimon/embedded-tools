@@ -333,7 +333,7 @@ class Bench:
         The caller holds the port's lease.
         """
         family = family_of(chip)
-        if family is None:
+        if family is None or family.uid_address is None:
             return None
         if not self.direct(selector):
             return self.probe_rs.read_device_id(selector, chip)
