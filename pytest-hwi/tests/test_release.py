@@ -65,6 +65,8 @@ def test_the_crates_have_the_version(crate: str) -> None:
     [
         ("boardspec/Cargo.lock", "boardspec"),
         ("boardspec-macros/Cargo.lock", "boardspec-macros"),
+        ("boardspec-macros/tests/fixture/Cargo.lock", "boardspec"),
+        ("boardspec-macros/tests/fixture/Cargo.lock", "boardspec-macros"),
         ("examples/blinky/Cargo.lock", "boardspec"),
         ("examples/blinky/Cargo.lock", "boardspec-macros"),
     ],

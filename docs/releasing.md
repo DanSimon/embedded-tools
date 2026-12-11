@@ -64,7 +64,8 @@ that the license copies in `pytest-hwi/`, `probectl/`, `boardspec/`, `boardspec-
      ```
 
    - the lock files: `uv lock`, `cargo update --workspace --offline` in `boardspec/` and `boardspec-macros/`, and
-     `cargo update -p boardspec -p boardspec-macros --offline` in `examples/blinky/`
+     `cargo update -p boardspec -p boardspec-macros --offline` in `boardspec-macros/tests/fixture/` and
+     `examples/blinky/`
 2. **Changelog**: in `CHANGELOG.md`, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` and add a new empty
    `[Unreleased]` above it. In the links at the bottom, point `[Unreleased]` at `compare/vX.Y.Z...HEAD` and add
    `[X.Y.Z]` for `releases/tag/vX.Y.Z`. A breaking change to the API (each README's "API and compatibility") says so.
