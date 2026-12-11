@@ -7,6 +7,8 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Added
 
 - probectl: a board has a spec, the name of its board spec (at most one, the same for every client), and boards and
@@ -56,5 +58,6 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 
 First public release.
 
-[Unreleased]: https://github.com/DanSimon/embedded-tools/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/DanSimon/embedded-tools/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/DanSimon/embedded-tools/releases/tag/v0.2.0
 [0.1.0]: https://github.com/DanSimon/embedded-tools/releases/tag/v0.1.0

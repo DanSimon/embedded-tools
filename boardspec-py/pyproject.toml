@@ -1,6 +1,6 @@
 [project]
 name = "boardspec"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reader of board specs: YAML files of facts about each kind of board, and needs over them"
 readme = "README.md"
 requires-python = ">=3.11"

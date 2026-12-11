@@ -7,10 +7,10 @@ one board crate.
 
 ```toml
 [dependencies]
-boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0" }
+boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0" }
 
 [build-dependencies]
-boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", default-features = false }
+boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", default-features = false }
 ```
 
 It has no dependencies and builds on the host, so a `no_std` firmware can use it. Needs Rust 1.88 or later.

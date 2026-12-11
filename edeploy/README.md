@@ -20,10 +20,10 @@ Releases are tags on GitHub; nothing is published to PyPI. With uv:
 
 ```toml
 [tool.uv.sources]
-edeploy = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", subdirectory = "edeploy" }
+edeploy = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", subdirectory = "edeploy" }
 ```
 
-or with pip: `pip install "edeploy @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=edeploy"`.
+or with pip: `pip install "edeploy @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=edeploy"`.
 
 ## Building
 

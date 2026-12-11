@@ -27,7 +27,7 @@ Needs Rust 1.88 or later (the crate's `rust-version`). Releases are tags of the 
 published to crates.io. The `boardspec` command, from a tag:
 
 ```
-cargo install --locked --git https://github.com/DanSimon/embedded-tools --tag v0.1.0 boardspec
+cargo install --locked --git https://github.com/DanSimon/embedded-tools --tag v0.2.0 boardspec
 cargo install --locked --path boardspec        # or from a checkout of this repo
 ```
 
@@ -35,7 +35,7 @@ A `build.rs` depends on the library without the command (and its argument parser
 
 ```toml
 [build-dependencies]
-boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", default-features = false }
+boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", default-features = false }
 ```
 
 ## The format

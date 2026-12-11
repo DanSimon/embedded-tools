@@ -1,6 +1,6 @@
 [project]
 name = "probectl"
-version = "0.1.0"
+version = "0.2.0"
 description = "Per-user inventory of debug probes and boards, with leases on probe ports"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ dependencies = [
     "click>=8.5.1",
     "pyusb>=1.2",
     "rich>=15.0.0",
-    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=boardspec-py",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

@@ -63,8 +63,8 @@ The example uses the boardspec crates from this repository's working copy. A pro
 
 ```toml
 [dependencies]
-boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0" }
+boardspec-macros = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0" }
 
 [build-dependencies]
-boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", default-features = false }
+boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", default-features = false }
 ```
