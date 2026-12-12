@@ -401,6 +401,29 @@ def test_scan_json_locked(cli: Cli, four_port: Bench, world: World) -> None:
     assert locked in by_port["swd4.1"]["message"]
 
 
+def test_scan_json_locked_unknown(cli: Cli, four_port: Bench, world: World) -> None:
+    """A locked chip with nothing recorded on its port is reported locked, needs attention, and keeps what was read."""
+    world.target(f"1209:0001-2:{SERIAL}", "nRF54L", None)
+    code, out, _ = cli("scan", "--json", "swd4.2")
+    data = json.loads(out)
+    assert code == 1 and data["needs_attention"] == ["swd4.2"]
+    (port,) = data["ports"]
+    assert port["outcome"] == "locked" and port["locked"] == "debug port locked (APPROTECT); erase-all to unlock"
+    assert port["read"]["device_code"] == 0x01C and port["chip"] == "nRF54L15"
+
+
+def test_scan_interactive_doesnt_ask_about_a_locked_chip(
+    cli: Cli, four_port: Bench, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`scan -i` asks nothing about a locked chip, and says how to deal with it."""
+    world.target(f"1209:0001-2:{SERIAL}", "nRF54L", None)
+    code, out, _ = cli("scan", "-i", "swd4.2", stdin="", monkeypatch=monkeypatch)
+    assert code == 1, out
+    assert "[n]ew board" not in out and "need attention" not in out
+    assert "1 port(s) have a locked chip: erase-all to unlock it and scan again" in out
+    assert Bench.open().inventory.board_at("swd4", 2) is None
+
+
 def test_scan_json_identify_fields(cli: Cli, four_port: Bench, world: World) -> None:
     world.stm32g0(f"1209:0001-3:{SERIAL}", [0x1, 0x2, 0x3])
     code, out, _ = cli("scan", "--json", "--dry-run", "swd4.3")

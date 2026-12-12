@@ -107,7 +107,7 @@ def test_locked_nrf52_keeps_recorded_board(four_port: Bench, world: World) -> No
     assert four_port.inventory.board_at("swd4", 0).name == "dk52-a"  # type: ignore[union-attr]
     world.target(SEL.format(3), "nRF52", None)
     report = scan(four_port, ["swd4.3"])
-    assert outcomes(report) == {"swd4.3": "identify"}  # nothing recorded there
+    assert outcomes(report) == {"swd4.3": "locked"}  # nothing recorded there
     assert report.ports[0].message == f"unknown board: unknown chip, {locked}"
     assert not [c for c in world.calls() if c.startswith(("info", "read"))]  # nothing more tried through probe-rs
 
@@ -126,31 +126,37 @@ def test_locked_nrf54l_keeps_recorded_board(four_port: Bench, world: World) -> N
 
 
 def test_locked_nrf54l_isnt_the_recorded_nrf52(four_port: Bench, world: World) -> None:
-    """A locked nRF54L15 where an nRF52833 is recorded: its part number rules that board out."""
+    """A locked nRF54L15 where an nRF52833 is recorded: its part number rules that board out, but the board stays
+    recorded."""
     world.target(SEL.format(0), "nRF54L", None)
     report = scan(four_port, ["swd4.0"])
-    assert outcomes(report) == {"swd4.0": "identify"}
+    assert outcomes(report) == {"swd4.0": "locked"}
     assert report.ports[0].message == (
         f"unknown board: nRF54L15, {APPROTECT}; could be nRF54L15; dk52-a (nrf52833dk) is recorded here"
     )
     found = report.ports[0].found
     assert found is not None and found.chip == "nRF54L15" and found.suggested_name == "nrf54l15-1"
     assert found.identity.device_code == 0x01C and found.identity.family == "nRF54L"
+    assert four_port.inventory.board_at("swd4", 0).name == "dk52-a"  # type: ignore[union-attr]
 
 
-def test_identify_locked_nrf54l(four_port: Bench, world: World) -> None:
-    """A locked nRF54L15 added as a new board is placed unverified, with no device ID."""
+def test_locked_nrf54l_isnt_identified(four_port: Bench, world: World) -> None:
+    """A locked nRF54L15 is never sent to identify, even with an identify callback: it's reported locked and needs
+    attention, and nothing changes."""
     world.target(SEL.format(2), "nRF54L", None)
+    asked: list[Found] = []
 
     def identify(found: Found, candidates: object) -> NewBoard:
+        asked.append(found)
         return NewBoard("dk54-b", found.chip or "?")
 
     report = scan(four_port, ["swd4.2"], identify=identify)
-    assert outcomes(report) == {"swd4.2": "identified"}
-    assert report.ports[0].locked == APPROTECT
-    board = four_port.inventory.board("dk54-b")
-    assert board.chip == "nRF54L15" and board.device_id is None and board.device_code == 0x01C
-    assert board.placement is not None and board.placement.port == 2 and board.placement.verified_at is None
+    assert outcomes(report) == {"swd4.2": "locked"}
+    assert report.ports[0].locked == APPROTECT and not report.ports[0].changes
+    assert [r.port for r in report.needs_attention] == ["swd4.2"]
+    assert not asked
+    assert "dk54-b" not in [b.name for b in four_port.inventory.boards()]
+    assert four_port.inventory.board_at("swd4", 2) is None
 
 
 def test_unlocked_chip_isnt_reported_locked(four_port: Bench, world: World) -> None:
@@ -182,7 +188,7 @@ def test_other_vendors_chip_replaces_recorded_board(four_port: Bench, world: Wor
     # Recorded now, it stays (unverified), and a Nordic chip in its place is seen not to be it.
     assert outcomes(scan(four_port))["swd4.0"] == "unverified"
     world.target(SEL.format(0), "nRF52", None)
-    assert outcomes(scan(four_port))["swd4.0"] == "identify"
+    assert outcomes(scan(four_port))["swd4.0"] == "locked"
 
 
 def test_no_answer_and_clear_empty(four_port: Bench, world: World) -> None:
