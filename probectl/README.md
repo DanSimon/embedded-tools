@@ -118,7 +118,8 @@ chip (below), reads its device ID, and:
 | A known board's device ID                | It's elsewhere, or in the drawer  | Moves it here (unplacing what was recorded) |
 | An unknown device ID                     |                                   | Identify                                    |
 | A target whose device ID can't be read   | A board it could be               | Keeps it, unverified                        |
-| A target whose device ID can't be read   | Nothing, or a board it can't be   | Identify                                    |
+| An unlocked target, device ID unreadable | Nothing, or a board it can't be   | Identify                                    |
+| A target whose debug port is locked      | Nothing, or a board it can't be   | Reports it locked; never identifies it      |
 | Nothing answers                          | A board                           | Reports it; `--clear-empty` unplaces it     |
 | The port can't be read (below)           | Anything                          | Reports an error; the board stays           |
 
@@ -131,7 +132,9 @@ A target whose debug port is locked (AP 0 has no access to the system, as with N
 its DPIDR, so its port's message says it's locked rather than "device ID unreadable": "debug port locked
 (APPROTECT); erase-all to unlock" on an nRF54L, whose CTRL-AP still answers with its part number (a locked nRF54L15
 is still known as one, and matched against the boards recorded), and "debug port most likely locked:" with what AP 0
-read on other chips. Scan never erases anything.
+read on other chips. A locked target is never identified, since nothing tells it apart from other boards of its
+chip: its port is reported `locked`, and needs attention. Unlock it (erase-all) and scan again, or add it with
+`probectl board add` and `probectl place`. Scan never erases anything.
 
 A target can't be the recorded board when its DPIDR or device code differs from the one recorded, when probe-rs
 detects a chip of another family, or when its vendor rules the board's chip out (an STMicroelectronics chip where a
@@ -168,11 +171,11 @@ C" when it has candidates) and exits 1. Scan also offers to add probes on USB th
 exits 1 without scanning. Warnings (a port read through probe-rs because it couldn't be opened directly, a failed
 `probe-rs chip list`) are printed, and are in the JSON's `warnings`.
 
-`--json` never asks: it reports the ports to identify in `needs_attention`, and the ports it couldn't read in
-`errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the inventory changed, or
-would), `spec` (the board's spec after the scan, or `null`) and `locked` (why the target's debug port looks locked,
-as the message says it, or `null`). One for a target
-scan read (identify, or skipped) also has:
+`--json` never asks: it reports the ports to identify, and the locked ones, in `needs_attention`, and the ports it
+couldn't read in `errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the
+inventory changed, or would), `spec` (the board's spec after the scan, or `null`) and `locked` (why the target's
+debug port looks locked, as the message says it, or `null`). One for a target scan read (identify, skipped, or
+locked) also has:
 
 - `read`: `dpidr`, `vendor`, `device_code`, `family`, `line`, `lines`, `flash_kb`, `package`, `pins`, `core`,
   `chip` (the chip probe-rs detected) and `device_id`. Anything not read is `null`

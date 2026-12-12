@@ -125,14 +125,14 @@ class PortResult:
     """What scan did (or, with `dry_run`, would do) on one port."""
 
     port: str
-    #: verified, moved, unverified, identify, identified, skipped, empty, no-answer, cleared, held, blocked,
-    #: unreachable, error (the port couldn't be read: the board recorded there stays)
+    #: verified, moved, unverified, identify, identified, skipped, locked (a locked target, never identified), empty,
+    #: no-answer, cleared, held, blocked, unreachable, error (the port couldn't be read: the board recorded there stays)
     outcome: str
     message: str
     board: str | None = None
     #: Whether the inventory changed (or would change, in a dry run).
     changes: bool = False
-    #: What scan found, for a board left to identify (`identify`, `skipped`).
+    #: What scan found, for a board left to identify (`identify`, `skipped`, `locked`).
     found: Found | None = None
     #: Why the target's debug port looks locked, if it does (`Identity.locked`).
     locked: str | None = None
@@ -157,8 +157,8 @@ class ScanReport:
 
     @property
     def needs_attention(self) -> list[PortResult]:
-        """Ports that still need identifying, or a move that a held port blocked."""
-        return [r for r in self.ports if r.outcome in ("identify", "blocked")]
+        """Return the ports that still need identifying, have a locked target, or a move that a held port blocked."""
+        return [r for r in self.ports if r.outcome in ("identify", "locked", "blocked")]
 
     @property
     def errors(self) -> list[PortResult]:
@@ -725,6 +725,10 @@ def _identify(
     could = _could_be_text(chips)
     recorded = f"; {_named(found.recorded)} is recorded here" if found.recorded else ""
     locked = ident.locked
+    if locked is not None:  # the device ID can't be read, so the board can't be told apart: never identify it
+        return PortResult(
+            found.port_name, "locked", f"unknown board: {what}{could}{recorded}", None, False, found, locked
+        )
     if dry_run or identify is None:
         return PortResult(
             found.port_name, "identify", f"unknown board: {what}{could}{recorded}", None, True, found, locked

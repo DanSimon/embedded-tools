@@ -7,6 +7,11 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 
 ## [Unreleased]
 
+### Changed
+
+- probectl: scan no longer asks about a chip whose debug port is locked (it can't read its device ID). It reports the
+  port as `locked`, which needs attention (exit status 1).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

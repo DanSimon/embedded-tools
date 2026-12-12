@@ -921,6 +921,7 @@ OUTCOME_STYLES = {
     "held": "yellow",
     "skipped": "yellow",
     "identify": "bold red",
+    "locked": "bold red",
     "blocked": "bold red",
     "unreachable": "red",
     "error": "bold red",
@@ -1056,15 +1057,21 @@ def _print_scan(report: ScanReport, dry_run: bool) -> None:
     if report.errors:
         _say((f"{len(report.errors)} port(s) couldn't be read", "bold red"), ": the boards recorded there stay.")
     attention = report.needs_attention
-    if attention:
+    locked = [r for r in attention if r.outcome == "locked"]
+    unidentified = len(attention) - len(locked)
+    if unidentified:
         _say(
-            (f"{len(attention)} port(s) need attention", "bold red"),
+            (f"{unidentified} port(s) need attention", "bold red"),
             ": run `probectl scan -i`, or `probectl place` for boards without a readable ID.",
         )
-    elif dry_run and any(r.changes for r in report.ports):
-        _say("Nothing changed (dry run).")
-    elif dry_run:
-        _say("Nothing to do.")
+    if locked:
+        _say(
+            (f"{len(locked)} port(s) have a locked chip", "bold red"),
+            ": erase-all to unlock it and scan again, or add it with `probectl board add` and `probectl place`.",
+        )
+    if attention or not dry_run:
+        return
+    _say("Nothing changed (dry run)." if any(r.changes for r in report.ports) else "Nothing to do.")
 
 
 # Leases
