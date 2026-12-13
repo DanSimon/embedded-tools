@@ -7,6 +7,14 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 
 ## [Unreleased]
 
+### Added
+
+- pytest-hwi: `step(text)` names what a test, fixture or rig is doing, plainly or as a context manager, and rig
+  phases (set up, verify, open, close) are steps too. Steps are INFO records on the `pytest_hwi.steps` logger, so a
+  failing test's captured log lists them; they also reach `caplog`.
+- pytest-hwi: on a terminal, a run with rig tests shows the running test, its rig, its step and the elapsed time at
+  the end of pytest's progress line, cleared when the test ends. With `-v`, the steps print under each test.
+
 ### Changed
 
 - probectl: scan no longer asks about a chip whose debug port is locked (it can't read its device ID). It reports the

@@ -474,6 +474,71 @@ run:        a[nrf52833]  b[nrf52833]  a[nrf54l15]  b[nrf54l15]
 A session that selects no rig tests isn't reordered, so the plugin is harmless in a repo whose other tests are
 ordinary unit tests.
 
+## Progress output
+
+A test, fixture or rig names what it's doing with `step`, called plainly or as a context manager:
+
+```python
+from pytest_hwi import step
+
+def test_blinks(board):
+    step("flash blinky.elf")
+    board.flash("blinky.elf")
+    with step("wait for 3 blinks"):
+        board.wait_for_blinks(3, timeout_s=10)
+```
+
+- A plain step lasts until the next one, or the end of the test phase (setup, call, teardown). A step used as a
+  context manager ends with its block, and the step before it is current again, so helpers can name their own steps
+  inside a test's
+- `step` needs no fixture, so rigs and helper libraries can call it. Outside a test (at import, say) it only logs.
+  It never raises because of the display
+- pytest-hwi names a rig's phases the same way: `set up <rig>, waiting up to <settle_s>s for it` when `detect`
+  fails and it calls `setup`, `verify <rig>` on the rig's first use if it defines `verify`, and `open <rig>` and
+  `close <rig>`
+
+### In the captured log
+
+Each step is an INFO record on the `pytest_hwi.steps` logger, at the location of the code that named it, so a failing
+test's "Captured log setup/call/teardown" sections list its steps, and live logging (`log_cli`) shows them as it runs.
+pytest-hwi sets that logger to INFO when its level isn't set, since pytest otherwise drops INFO records; a level set in
+your own logging config wins.
+
+The records reach `caplog` like any other. A test that asserts on every record it logged sees them too: filter
+`caplog.records` by logger name, or set `pytest_hwi.steps` to WARNING.
+
+### On a terminal
+
+On a terminal, the end of pytest's progress line shows the running test, its rig, its current step and how long it
+has run, and it's cleared before pytest writes the test's outcome, so the output left behind is what pytest prints
+without it:
+
+```
+hwtests/test_blinky.py ..  ▸ test_blinks · nrf52833 · flash blinky.elf · 3s
+```
+
+The rig is left out when the test's id already names it (`test_uart[stm32]`). Besides the steps above, it shows
+`bring up <rig>` while `detect` runs and `run` in the test body until the test names a step; those two aren't logged.
+
+It's on in a run with rig tests, with fd capture (the default), and off with `-q`, `-s` or any other `--capture`,
+live logging, `--hwi-rigs '?'`, `--hwi-check` and pytest-xdist, or when the output isn't a terminal.
+
+### With -v
+
+At `-v`, the steps print under the test's id as they start, on a terminal or not, and pytest writes the id again
+before the outcome:
+
+```
+hwtests/test_blinky.py::test_blinks
+    set up nrf52833, waiting up to 5s for it
+    flash blinky.elf
+    wait for 3 blinks
+hwtests/test_blinky.py::test_blinks PASSED                       [ 50%]
+```
+
+`open`, `close`, `bring up` and `run` aren't printed. No step lines print with live logging, which shows the steps
+as records, or under pytest-xdist, whose workers run the tests.
+
 ## Results
 
 Each commit has one result file. A **complete run** of the commit records its status groups there, which
