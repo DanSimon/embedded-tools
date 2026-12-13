@@ -347,7 +347,8 @@ class Progress:
         if self.lines_to_fd:
             self._write("\n" + line)
         else:
-            self.reporter.write("\n" + line, flush=True)
+            # A space after it, as pytest leaves after a test's id, so the test's own output doesn't run into it.
+            self.reporter.write("\n" + line + " ", flush=True)
         # pytest writes the test's id again before its outcome when `currentfspath` doesn't name the test.
         self.reporter.currentfspath = None
         self.column = _columns(line)

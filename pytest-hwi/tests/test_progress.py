@@ -141,8 +141,20 @@ def test_verbose_prints_steps_between_id_and_outcome(bench: Bench, args: tuple[s
     result.assert_outcomes(passed=1)
     lines = result.stdout.lines
     i = lines.index(VERBOSE_LINES[0])
-    assert lines[i : i + 4] == VERBOSE_LINES
+    assert [line.rstrip() for line in lines[i : i + 4]] == [line.rstrip() for line in VERBOSE_LINES]
     assert re.fullmatch(r"test_x\.py::test_x PASSED( +\[100%\])?", lines[i + 4])
+
+
+def test_test_output_after_a_step_line_is_spaced(bench: Bench) -> None:
+    """Without capture, what the test prints after a step line is separated from it, as pytest separates it from
+    the test's id."""
+    bench.conftest(SLOW_RIG)
+    bench.pytester.makepyfile(
+        test_x="from pytest_hwi import step\n\ndef test_x(board):\n    step('s')\n    print('out')\n"
+    )
+    result = bench.pytester.runpytest_subprocess("-v", "-s")
+    result.assert_outcomes(passed=1)
+    assert "    s out" in result.stdout.lines
 
 
 def test_verbose_steps_in_process(bench: Bench) -> None:
@@ -152,7 +164,7 @@ def test_verbose_steps_in_process(bench: Bench) -> None:
     result = bench.pytester.runpytest("-v")
     lines = result.stdout.lines
     i = lines.index(VERBOSE_LINES[0])
-    assert lines[i : i + 4] == VERBOSE_LINES
+    assert [line.rstrip() for line in lines[i : i + 4]] == [line.rstrip() for line in VERBOSE_LINES]
     assert lines[i + 4].startswith("test_x.py::test_x PASSED")
 
 
