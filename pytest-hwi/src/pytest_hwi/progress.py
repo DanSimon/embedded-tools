@@ -387,8 +387,9 @@ class Progress:
         if item is None:
             return ""
         callspec = getattr(item, "callspec", None)
-        in_id = set(callspec.id.split("-")) if callspec is not None else set()
-        return ", ".join(sorted(rig for rig in item_rigs(item) if rig not in in_id))
+        # pytest joins a test's parameter ids with "-", and a rig's name can have one too.
+        in_id = f"-{callspec.id}-" if callspec is not None else ""
+        return ", ".join(sorted(rig for rig in item_rigs(item) if f"-{rig}-" not in in_id))
 
     def _draw(self) -> None:
         if not (self.live and self.shown and self.nodeid):

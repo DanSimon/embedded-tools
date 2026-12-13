@@ -355,3 +355,17 @@ def test_live_line_is_one_line_of_known_width(bench: Bench) -> None:
         back = int(draw[draw.rindex("\x1b[") + 2 : -1])
         assert "\n" not in text and "\r" not in text
         assert back == len(text) + text.count("✅")
+
+
+def test_live_line_leaves_out_a_dashed_rig_its_id_names(bench: Bench) -> None:
+    """A parametrized rig fixture's id names the rig, even when the rig's name has a dash, so the line doesn't
+    repeat it."""
+    bench.conftest(
+        "a = FileRig('nrf-a', settle_s=5, connects_on_setup=True, setup_delay=0.1)\n"
+        "b = FileRig('nrf-b', settle_s=5, connects_on_setup=True, setup_delay=0.1)\n"
+        "board = rig_fixture(a, b)\n"
+    )
+    bench.pytester.makepyfile(test_x=SLOW_TEST.replace("1.3", "0.6"))
+    out = run_in_pty(bench).decode()
+    assert "▸ test_x[nrf-a] · flash blinky.elf" in out
+    assert "· nrf-a ·" not in out
