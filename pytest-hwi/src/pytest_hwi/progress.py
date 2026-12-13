@@ -339,7 +339,7 @@ class Progress:
             self._write("\n" + line)
         else:
             self.reporter.write("\n" + line, flush=True)
-        # pytest writes the test's id again before its outcome once this no longer names the test.
+        # pytest writes the test's id again before its outcome when `currentfspath` doesn't name the test.
         self.reporter.currentfspath = None
         self.column = len(line)
         self.printed_last = text
