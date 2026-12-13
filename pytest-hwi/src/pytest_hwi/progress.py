@@ -382,6 +382,11 @@ class Progress:
             line = self._line(elapsed, name, current)
             if _columns(line) <= room:
                 return line
+            # Cut the step to the columns left, or leave it out if not one of its characters fits.
+            left = room - (_columns(line) - _columns(current))
+            if left > _columns(self.ellipsis):
+                return self._line(elapsed, name, self._cut(current, left))
+            current = ""
         parts = [p for p in (name, current) if p]
         head = f" {self.arrow} " + f" {self.dot} ".join(parts)
         tail = (f" {self.dot} " if parts else "") + elapsed

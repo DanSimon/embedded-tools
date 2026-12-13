@@ -11,6 +11,7 @@ import subprocess
 import sys
 import termios
 import time
+import types
 
 import pytest
 
@@ -319,6 +320,21 @@ def test_live_line_keeps_the_step_over_the_name(bench: Bench) -> None:
     draws = [m.group().decode() for m in DRAW.finditer(out)]
     assert any(re.search(r"▸ test_flash_\w+… · flash blinky\.elf · 0s", draw) for draw in draws)
     assert not any("· a ·" in draw and "flash blinky" in draw for draw in draws)
+
+
+def test_a_short_live_line_cuts_no_separator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At every width from the narrowest drawn line up, the line keeps its separators whole: it cuts the step, or
+    leaves it out, rather than cutting into a separator."""
+    display = progress.Progress(types.SimpleNamespace(get_verbosity=lambda *_: 0))  # type: ignore[arg-type]
+    display.item = types.SimpleNamespace(name="test_flash_and_wait_with_a_rather_long_name")  # type: ignore[assignment]
+    display.started = time.monotonic()
+    monkeypatch.setattr(display, "_rigs", lambda: "a")
+    monkeypatch.setattr(progress, "_current", "flash blinky.elf")
+    for room in range(progress.MIN_WIDTH, 60):
+        text = display._text(room)
+        assert text is not None
+        assert progress._columns(text) <= room
+        assert re.fullmatch(r" ▸ test_flash_[^·…]*…( · [^·…]+…?)? · 0s| ▸ [^·]+ · flash blinky\.elf · 0s", text), room
 
 
 def test_live_line_stays_out_of_captured_output(bench: Bench) -> None:
