@@ -6,9 +6,11 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Generator
 from typing import Any
 
@@ -26,6 +28,8 @@ INDENT = "    "
 
 #: Clear from the cursor to the end of the line.
 _CLEAR = "\x1b[K"
+#: Characters that move the cursor or start an escape sequence when written: C0 and C1 controls, and DEL.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 #: Guards `_current`, `_generation` and everything the display draws.
 _lock = threading.RLock()
@@ -113,6 +117,11 @@ def _log_cli(config: pytest.Config) -> bool:
 def _verbosity(config: pytest.Config) -> int:
     kind = getattr(pytest.Config, "VERBOSITY_TEST_CASES", None)
     return config.get_verbosity(kind) if kind is not None else config.get_verbosity()
+
+
+def _columns(text: str) -> int:
+    """Return how many terminal columns `text` takes: two for a wide character, none for a combining one."""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
 def _elapsed(seconds: float) -> str:
@@ -334,14 +343,14 @@ class Progress:
             self._draw()
 
     def _print_line(self, text: str) -> None:
-        line = INDENT + text
+        line = INDENT + _CONTROL.sub(" ", text)
         if self.lines_to_fd:
             self._write("\n" + line)
         else:
             self.reporter.write("\n" + line, flush=True)
         # pytest writes the test's id again before its outcome when `currentfspath` doesn't name the test.
         self.reporter.currentfspath = None
-        self.column = len(line)
+        self.column = _columns(line)
         self.printed_last = text
 
     def _text(self, room: int) -> str | None:
@@ -358,14 +367,16 @@ class Progress:
                 parts.append(rigs)
         if _current is not None and _current != self.printed_last:
             parts.append(_current)
-        head = f" {self.arrow} " + f" {self.dot} ".join(parts)
+        head = _CONTROL.sub(" ", f" {self.arrow} " + f" {self.dot} ".join(parts))
         tail = f" {self.dot} " if parts else ""
         tail += _elapsed(time.monotonic() - self.started)
-        if len(head) + len(tail) > room:
-            keep = room - len(tail) - len(self.ellipsis)
-            if keep < len(f" {self.arrow} "):
+        if _columns(head) + _columns(tail) > room:
+            keep = room - _columns(tail) - _columns(self.ellipsis)
+            if keep < _columns(f" {self.arrow} "):
                 return None
-            head = head[:keep] + self.ellipsis
+            while _columns(head) > keep:
+                head = head[:-1]
+            head += self.ellipsis
         return head + tail
 
     def _rigs(self) -> str:
@@ -387,7 +398,7 @@ class Progress:
         if text is None:
             self._erase()
         elif text != self.drawn:
-            self._write(f"{_CLEAR}{text}\x1b[{len(text)}D")
+            self._write(f"{_CLEAR}{text}\x1b[{_columns(text)}D")
             self.drawn = text
 
     def _erase(self) -> None:

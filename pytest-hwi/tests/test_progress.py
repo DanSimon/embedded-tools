@@ -336,3 +336,22 @@ def test_no_live_line_under_xdist(bench: Bench) -> None:
     out = run_in_pty(bench, "-n", "2", "hwtests")
     assert b"2 passed" in out
     assert "▸".encode() not in out
+
+
+def test_live_line_is_one_line_of_known_width(bench: Bench) -> None:
+    """Control characters in a step are drawn as spaces and wide characters count as two columns, so the cursor
+    moves back exactly over the live line."""
+    bench.conftest(SLOW_RIG)
+    bench.pytester.makepyfile(
+        test_x="import time\nfrom pytest_hwi import step\n\ndef test_x(board):\n"
+        "    step('one\\ntwo')\n    time.sleep(0.6)\n    step('done \\u2705')\n    time.sleep(0.6)\n"
+    )
+    out = run_in_pty(bench)
+    draws = [m.group().decode() for m in DRAW.finditer(out)]
+    assert any("one two" in draw for draw in draws)
+    assert any("done ✅" in draw for draw in draws)
+    for draw in draws:
+        text = draw[len("\x1b[K") : draw.rindex("\x1b[")]
+        back = int(draw[draw.rindex("\x1b[") + 2 : -1])
+        assert "\n" not in text and "\r" not in text
+        assert back == len(text) + text.count("✅")
