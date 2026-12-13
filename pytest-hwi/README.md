@@ -13,6 +13,9 @@ to a developer's machine.
 - **Leases**: one session at a time on each rig and each probe port, across every repo, worktree and tool a user
   runs on the machine
 - **Ordering**: tests are grouped by rig, so rigs get switched as rarely as possible
+- **Progress output**: `step("flash blinky.elf")` names what a test is doing; a live line on the terminal shows the
+  running test, its rig and its step, `-v` prints the steps under each test, and a failing test's captured log lists
+  them
 - **Parallel runs**: with pytest-xdist, `pytest hwtests -n 3` runs tests on separate hardware at the same time
 - **Setup checks**: `--hwi-rigs '?'` lists the rigs a suite needs and who holds them; `--hwi-check` leases,
   detects and verifies them without running a test, and exits non-zero if one isn't ready
@@ -164,19 +167,23 @@ bmp581 = Board("bmp581", needs="bmp.model=bmp581 chip.series=nrf52")
 ```
 
 See [docs/guide.md](docs/guide.md) for writing rigs, bench rigs, needs rigs, rig selection, leases, running in
-parallel, what counts as a complete run, and publishing.
+parallel, progress output, what counts as a complete run, and publishing.
 
 ## API and compatibility
 
 The API is what a suite uses:
 
-- the names importable from `pytest_hwi` (`Rig`, `BenchRig`, `rig_fixture`, the spec types, the exceptions,
-  `session_bench`), and the `Rig` and `BenchRig` members the guide describes
+- the names importable from `pytest_hwi` (`Rig`, `BenchRig`, `rig_fixture`, `step`, the spec types, the
+  exceptions, `session_bench`), and the `Rig` and `BenchRig` members the guide describes
+- the `pytest_hwi.steps` logger and the step records on it
 - the `--hwi-*` options, the `hwi_*` ini options and the `HWI_*` variables
 - the `hwi publish` command, and the result file's location and keys
 
 Submodules (`pytest_hwi.plugin`, `pytest_hwi.bench`, …) are internal, and can change in any release. pytest-hwi uses
-only pytest's and pytest-xdist's public API, so it sets no upper bound on either.
+only pytest's and pytest-xdist's public API, so it sets no upper bound on either, with one exception: the
+[progress output](docs/guide.md#progress-output) reads the terminal writer's `fullwidth` and `width_of_current_line`
+and sets `TerminalReporter.currentfspath`, which pytest doesn't document. A pytest release that changes them can
+break that display, but not a run. The tests run on pytest 8.0 and the latest release.
 
 While the version is 0.x, a breaking change to the API comes only in a minor release (0.2.0), with a note in the
 release and in the [changelog](../CHANGELOG.md). Patch releases don't break it. probectl and boardspec make the same
