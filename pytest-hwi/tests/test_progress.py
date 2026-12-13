@@ -306,6 +306,21 @@ def test_live_line_fits_the_terminal(bench: Bench) -> None:
     assert any("…" in draw for draw in draws)
 
 
+def test_live_line_keeps_the_step_over_the_name(bench: Bench) -> None:
+    """When the line is short of room, the rig goes first, then the test's name is shortened, so the step's start
+    stays on the line."""
+    bench.conftest(SLOW_RIG)
+    bench.pytester.makepyfile(
+        test_x="import time\nfrom pytest_hwi import step\n\n"
+        "def test_flash_and_wait_with_a_rather_long_name_for_a_test(board):\n"
+        "    step('flash blinky.elf')\n    time.sleep(0.6)\n"
+    )
+    out = run_in_pty(bench, columns=60)
+    draws = [m.group().decode() for m in DRAW.finditer(out)]
+    assert any(re.search(r"▸ test_flash_\w+… · flash blinky\.elf · 0s", draw) for draw in draws)
+    assert not any("· a ·" in draw and "flash blinky" in draw for draw in draws)
+
+
 def test_live_line_stays_out_of_captured_output(bench: Bench) -> None:
     """A failing test's captured stdout holds what the test printed, not the live line."""
     bench.conftest(SLOW_RIG)

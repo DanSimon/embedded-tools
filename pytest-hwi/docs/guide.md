@@ -519,6 +519,8 @@ hwtests/test_blinky.py ..  ▸ test_blinks · nrf52833 · flash blinky.elf · 3s
 
 The rig is left out when the test's id already names it (`test_uart[stm32]`). Besides the steps above, it shows
 `bring up <rig>` while `detect` runs and `run` in the test body until the test names a step; those two aren't logged.
+When the line is short of room, the rig is left out first, then the test's name is shortened, and the step is cut
+last.
 
 It's on in a run with rig tests, with fd capture (the default), and off with `-q`, `-s` or any other `--capture`,
 live logging, `--hwi-rigs '?'`, `--hwi-check` and pytest-xdist, or when the output isn't a terminal.

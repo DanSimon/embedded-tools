@@ -21,6 +21,8 @@ logger = logging.getLogger("pytest_hwi.steps")
 
 #: Columns left on the line below which the live line isn't drawn.
 MIN_WIDTH = 20
+#: Columns a test's name is shortened to, at least, before the live line cuts its step.
+MIN_NAME = 12
 #: How often the live line's elapsed time is checked, in seconds; it's redrawn only when its text changes.
 TICK_S = 0.25
 #: How far a step line is indented under its test.
@@ -355,30 +357,49 @@ class Progress:
         self.printed_last = text
 
     def _text(self, room: int) -> str | None:
-        """Return the live line for `room` columns, or None if it doesn't fit."""
+        """Return the live line for `room` columns, or None if it doesn't fit.
+
+        A line that doesn't fit loses the rig first, then shortens the test's name, then cuts the step: the step is
+        what the line is for.
+        """
         if room < MIN_WIDTH:
             return None
-        parts: list[str] = []
         verbose = _verbosity(self.config) > 0
-        if not verbose and self.item is not None:
-            parts.append(self.item.name)
-        if self.printed_last is None:
-            rigs = self._rigs()
-            if rigs:
-                parts.append(rigs)
-        if _current is not None and _current != self.printed_last:
-            parts.append(_current)
-        head = _CONTROL.sub(" ", f" {self.arrow} " + f" {self.dot} ".join(parts))
-        tail = f" {self.dot} " if parts else ""
-        tail += _elapsed(time.monotonic() - self.started)
-        if _columns(head) + _columns(tail) > room:
-            keep = room - _columns(tail) - _columns(self.ellipsis)
-            if keep < _columns(f" {self.arrow} "):
-                return None
-            while _columns(head) > keep:
-                head = head[:-1]
-            head += self.ellipsis
-        return head + tail
+        name = self.item.name if not verbose and self.item is not None else ""
+        rigs = self._rigs() if self.printed_last is None else ""
+        current = _current if _current is not None and _current != self.printed_last else ""
+        name, rigs, current = (_CONTROL.sub(" ", s) for s in (name, rigs, current))
+        elapsed = _elapsed(time.monotonic() - self.started)
+        line = self._line(elapsed, name, rigs, current)
+        if _columns(line) <= room:
+            return line
+        line = self._line(elapsed, name, current)
+        if _columns(line) <= room:
+            return line
+        if name and current:
+            over = _columns(line) - room
+            name = self._cut(name, max(MIN_NAME, _columns(name) - over))
+            line = self._line(elapsed, name, current)
+            if _columns(line) <= room:
+                return line
+        parts = [p for p in (name, current) if p]
+        head = f" {self.arrow} " + f" {self.dot} ".join(parts)
+        tail = (f" {self.dot} " if parts else "") + elapsed
+        if room - _columns(tail) - _columns(self.ellipsis) < _columns(f" {self.arrow} "):
+            return None
+        return self._cut(head, room - _columns(tail)) + tail
+
+    def _line(self, elapsed: str, *parts: str) -> str:
+        return f" {self.arrow} " + f" {self.dot} ".join([p for p in parts if p] + [elapsed])
+
+    def _cut(self, text: str, columns: int) -> str:
+        """Return `text` cut to `columns` columns, ending in an ellipsis if it was cut."""
+        if _columns(text) <= columns:
+            return text
+        keep = columns - _columns(self.ellipsis)
+        while text and _columns(text) > keep:
+            text = text[:-1]
+        return text + self.ellipsis
 
     def _rigs(self) -> str:
         """Name the test's rigs that its id doesn't already name."""
