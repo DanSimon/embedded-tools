@@ -53,12 +53,15 @@ from pytest_hwi.parallel import (
     lease_picks,
     partition,
 )
+from pytest_hwi.progress import Progress
 from pytest_hwi.recording import Recorder, touches_hwi_paths
 from pytest_hwi.results import DEFAULT_CONTEXT, DEFAULT_RESULTS, DEFAULT_RESULTS_TEXT
 from pytest_hwi.rig import Rig, check, clear_registry, registered_rigs, try_bring_up
 
 #: Name the per-session plugin object is registered under.
 _SESSION_PLUGIN = "hwi-session"
+#: Name the progress display is registered under.
+_PROGRESS_PLUGIN = "hwi-progress"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -104,6 +107,7 @@ def pytest_configure(config: pytest.Config) -> None:
     checking = config.getoption("hwi_check") and not listing and not config.option.collectonly
     config.stash[STATE_KEY] = SessionState(listing_rigs=listing, checking=checking)
     config.pluginmanager.register(_HwiSession(config), _SESSION_PLUGIN)
+    config.pluginmanager.register(Progress(config), _PROGRESS_PLUGIN)
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -461,13 +465,18 @@ class _HwiSession:
                 pytest.exit(f"pytest-hwi: {_busy_text(e)}. Pass --hwi-wait to wait for it", returncode=_INTERRUPTED)
             except BenchError as e:
                 pytest.exit(f"pytest-hwi: couldn't lease the rigs' hardware: {e}", returncode=_INTERRUPTED)
+        progress: Progress | None = self.config.pluginmanager.get_plugin(_PROGRESS_PLUGIN)
         try:
             if rigs and self.config.option.hwi_wait and self.state.default_selection:
                 rigs -= self._drop_absent(session, rigs)
             if self.parallel:
                 self._hand_off(session, rigs)
+            if progress is not None and self.suite_has_rigs and not (listing or self.state.checking):
+                progress.enable_live()
             return (yield)
         finally:
+            if progress is not None:
+                progress.disable_live()
             self._release()
 
     def _drop_absent(self, session: pytest.Session, rigs: set[str]) -> set[str]:

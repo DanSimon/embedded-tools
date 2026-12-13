@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 import pytest
 
 from pytest_hwi._state import RIGS_ATTR, STATE_KEY, SessionState
+from pytest_hwi.progress import _phase, _status
 
 if TYPE_CHECKING:
     from probectl import Lease, Resource
@@ -163,11 +164,13 @@ def _not_detected(rig: Rig[Any], state: SessionState, message: str, suffix: str 
 
 def bring_up(rig: Rig[Any], state: SessionState) -> None:
     """Make sure `rig` is detected: detect, else setup and poll detect for up to `settle_s`."""
+    _status(f"bring up {rig.name}")
     ok, message = _try_detect(rig)
     if ok:
         return
     if rig.name in state.timed_out:
         raise _not_detected(rig, state, message, "; it already timed out earlier in this session")
+    _phase(f"set up {rig.name}, waiting up to {rig.settle_s:g}s for it", printed=True)
     rig.setup()
     deadline = time.monotonic() + rig.settle_s
     while True:
@@ -206,6 +209,8 @@ def _verify_once(rig: Rig[Any], state: SessionState) -> None:
         if failure is not None:
             raise RigCheckFailed(f"rig {rig.name} failed its check earlier in this session: {failure}")
         return
+    if type(rig).verify is not Rig.verify:
+        _phase(f"verify {rig.name}", printed=True)
     try:
         rig.verify()
     except Exception as e:
@@ -266,10 +271,12 @@ def _use(rig: Rig[T], config: pytest.Config) -> Iterator[T]:
         raise RigUnavailable(f"rig {rig.name}'s hardware wasn't leased: {state.unavailable[rig.name]}")
     bring_up(rig, state)
     _verify_once(rig, state)
+    _phase(f"open {rig.name}", printed=False)
     value = rig.open()
     try:
         yield value
     finally:
+        _phase(f"close {rig.name}", printed=False)
         rig.close(value)
 
 
