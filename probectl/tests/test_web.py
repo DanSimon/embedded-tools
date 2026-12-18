@@ -167,7 +167,7 @@ def test_host_name() -> None:
 
 def test_is_loopback() -> None:
     assert is_loopback("127.0.0.1") and is_loopback("localhost") and is_loopback("::1")
-    assert not is_loopback("0.0.0.0") and not is_loopback("172.21.0.1") and not is_loopback("bench.example")
+    assert not is_loopback("0.0.0.0") and not is_loopback("192.0.2.1") and not is_loopback("bench.example")
 
 
 def test_serve_command(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,7 +192,7 @@ SEL2 = f"1209:0001-2:{SERIAL}"
 
 
 def wait_scan(server: Client) -> dict[str, Any]:
-    """Return the current scan once it's no longer running."""
+    """Return the current scan once it has finished or failed."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         status, data = server.get("/api/scans/current")
