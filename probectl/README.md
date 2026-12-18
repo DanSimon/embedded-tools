@@ -15,7 +15,8 @@ Probectl is useful when working with multiple debug probes being used by multipl
   up to date when boards move. For a new board, it offers the probe-rs chip names the chip could be, and the specs
   that fit that chip
 - **`probectl run`**: lease a board, point `PROBE_RS_PROBE` at it, and run a command
-- **`probectl serve`**: a web page over the bench: its probes, boards and leases (see "Web UI" below)
+- **`probectl serve`**: a web page over the bench: its probes, boards and leases, scans, and adding boards and
+  probes (see "Web UI" below)
 
 The CLI is built on click and rich. For what touches hardware, see "Hardware access" below.
 
@@ -292,9 +293,35 @@ The page shows every probe with its ports, boards, presence and leases, the held
 repo, worktree, pid, host and how long), the unplaced boards, and the probes on USB that aren't in the inventory. It
 refreshes every 2 s while it's open, and touches no target to do so.
 
-The API is under `/api/`, and answers with the CLI's `--json` shapes: `GET /api/bench` has the keys of
-`probectl probe list --all --json`, plus `boards` (every board), `leases` (as `probectl status --json`) and
-`warnings`. Errors are `{"error": ..., "holder": ...}`, with status 400 (bad input), 403 (a refused request), 404 (no
+From the page you can:
+
+- **Scan** every port, one probe or one port. The scan runs in the server, as `probectl scan --no-input` does
+  (held ports are skipped, nothing is erased), and the page shows each port's result as it comes in. One scan runs
+  at a time.
+- **Identify** each port the scan left to identify, with a form like `probectl scan -i`'s questions: a new board
+  (chip, name, description, spec, tags) or one of the existing boards the target could be. Recording it scans that
+  port again, and refuses if the target there isn't the one the scan read (its device ID, or for a chip without
+  one, its DPIDR and device code): scan again then. Identifying is refused while a scan runs.
+- **Add a board** by hand, as `probectl board add`, placing it on a port or not, and **add a probe** found on USB,
+  as `probectl probe add`.
+
+A new board's spec is checked against its chip as `probectl board add` does it, and the specs offered for a chip
+are those in `--spec-dir`, else `$BOARDSPEC_DIR`. Edits that need a held port fail, naming the holder.
+
+The API is under `/api/`, and answers with the CLI's `--json` shapes:
+
+| Route | Does |
+|-------|------|
+| `GET /api/bench` | the keys of `probectl probe list --all --json`, plus `boards` (every board), `leases` (as `probectl status --json`) and `warnings` |
+| `POST /api/scans` | start a scan: `{"only": ["swd4", "swd2.1"], "clear_empty": false}`, every port when `only` is empty |
+| `GET /api/scans/current` | the running or last scan: `state` (`none`, `running`, `done`, `failed`), `ports` so far, and `report` (as `probectl scan --json`) once done. A port to identify also has `described` and `boards`, the existing boards it could be |
+| `POST /api/identify` | `{"port", "device_id", "dpidr", "device_code"}` from the scan's `read`, plus `"kind": "new"` with `name`, `chip`, `description`, `spec` and `tags`, or `"kind": "existing"` with `name` |
+| `POST /api/boards` | add a board: `name`, `chip`, `port`, `description`, `spec`, `tags`, `device_id`, `dpidr`, `device_code`, `flash_kb` |
+| `POST /api/probes` | add a probe: `name`, `selector`, `ports`, `manual`, `description`, `tags` |
+| `GET /api/specs?chip=C` | the specs whose `probe.chip` is C (every spec without `chip`), with their descriptions |
+| `GET /api/chips?prefix=P` | probe-rs's chip names starting with P |
+
+Errors are `{"error": ..., "holder": ...}`, with status 400 (bad input), 403 (a refused request), 404 (no
 such board or probe), 409 (a held port, or a busy server) or 502 (probe-rs failed).
 
 ### Security
@@ -356,7 +383,8 @@ with bench.lease(["rig/nrf54l15", MatchTarget("nrf54l15_dk")], holder) as lease:
   holder in a few words (its repo's folder name), as "held by" messages do
 - `scan(bench, ..., identify=callback)`: the scan, with identification as a callback. The callback gets a `Found`
   with what was read (`identity`), the device ID, `candidates` and `suggested_name`, and returns a `NewBoard`
-  (with its `spec` and `tags`), an `ExistingBoard` or `None`
+  (with its `spec` and `tags`), an `ExistingBoard` or `None`. `progress=callback` gets each port's `PortResult` as
+  soon as the port is done, held ports included
 - `bench.read_device_id(selector, chip)`: read a placed chip's device ID (as `BenchRig.verify` does), `None` when
   it can't be read
 - `pick.to_dict()` / `bench.pick_from(data)`: carry a lease's pick to another process, which uses the hardware

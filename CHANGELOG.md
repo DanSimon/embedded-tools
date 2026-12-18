@@ -15,8 +15,10 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 - pytest-hwi: on a terminal, a run with rig tests shows the running test, its rig, its step and the elapsed time at
   the end of pytest's progress line, cleared when the test ends. With `-v`, the steps print under each test.
 - probectl: `probectl serve` serves a web page and JSON API over the bench: probes, ports, boards and presence,
-  held leases with their holders, unplaced boards, and probes on USB that aren't in the inventory. It listens on
-  loopback by default; `--host` and `--allowed-host` put it behind an authenticating reverse proxy.
+  held leases with their holders, unplaced boards, and probes on USB that aren't in the inventory. From the page you
+  can scan (each port's result shows as it comes in), identify the boards a scan couldn't, and add boards and probes.
+  It listens on loopback by default; `--host` and `--allowed-host` put it behind an authenticating reverse proxy.
+- probectl: `scan()` takes `progress=`, a callback that gets each port's result as soon as the port is done.
 
 ### Changed
 
