@@ -22,6 +22,15 @@ from probectl.bench import Bench, BoardTarget, Lease, MatchTarget, ProbeTarget, 
 from probectl.chips import family_of
 from probectl.errors import BenchError
 from probectl.inventory import UNSET, Board, Probe, check_name, check_tags, parse_port
+from probectl.jsonout import (
+    board_json,
+    lease_json,
+    probe_json,
+    probe_list_json,
+    probe_status_json,
+    scan_json,
+    undeclared,
+)
 from probectl.locks import Busy, Holder, describe_holder, holder_info, holder_name, repo_and_worktree
 from probectl.paths import db_path
 from probectl.probe_rs import ListedProbe
@@ -31,7 +40,6 @@ from probectl.scan import (
     Found,
     Identify,
     NewBoard,
-    PortResult,
     ScanReport,
     describe_chip,
     scan,
@@ -120,65 +128,6 @@ def _presence(bench: Bench, probe: Probe) -> tuple[str, str]:
     if bench.probe_rs_error:
         return "unknown", "yellow"
     return ("present", "green") if bench.is_present(probe) else ("absent", "red")
-
-
-# JSON shapes
-
-
-def _probe_json(probe: Probe) -> dict[str, Any]:
-    return {
-        "name": probe.name,
-        "selector": probe.selector,
-        "ports": probe.ports,
-        "manual": probe.manual,
-        "description": probe.description,
-        "tags": sorted(probe.tags),
-    }
-
-
-def _board_json(board: Board) -> dict[str, Any]:
-    placement = board.placement
-    return {
-        "name": board.name,
-        "chip": board.chip,
-        "dpidr": board.dpidr,
-        "device_code": board.device_code,
-        "flash_kb": board.flash_kb,
-        "device_id": board.device_id,
-        "description": board.description,
-        "spec": board.spec,
-        "tags": sorted(board.tags),
-        "placement": None
-        if placement is None
-        else {
-            "probe": placement.probe,
-            "port": placement.port,
-            "port_name": placement.port_name,
-            "placed_at": placement.placed_at,
-            "verified_at": placement.verified_at,
-        },
-    }
-
-
-def _lease_json(held: dict[str, Holder | None], lock: str) -> dict[str, Any]:
-    return {"held": lock in held, "holder": held.get(lock)}
-
-
-def _probe_status_json(bench: Bench, probe: Probe, held: dict[str, Holder | None]) -> dict[str, Any]:
-    """A probe with whether it's on USB and, per port, its board and lease."""
-    ports = []
-    for n in range(probe.ports):
-        board = bench.inventory.board_at(probe.name, n)
-        lock = f"port/{probe.port_name(n)}"
-        ports.append({"port": probe.port_name(n), "board": board.name if board else None, **_lease_json(held, lock)})
-    present = None if bench.probe_rs_error else bench.is_present(probe)
-    return {**_probe_json(probe), "present": present, "port_status": ports}
-
-
-def _unknown_json(unknown: dict[str, list[ListedProbe]]) -> list[dict[str, Any]]:
-    return [
-        {"selector": base, "name": entries[0].name, "interfaces": len(entries)} for base, entries in unknown.items()
-    ]
 
 
 # Argument helpers
@@ -273,24 +222,16 @@ def probe_list(bench: Bench, show_all: bool, as_json: bool) -> int:
     Touches no target. Probes on USB that aren't in the inventory are listed too.
     """
     held = dict(bench.status())
-    boards = bench.boards()
-    probes = bench.probes()
-    bench.listed()
-    unknown = _undeclared(bench)
-    unplaced = [b for b in boards if b.placement is None]
     if as_json:
-        _emit_json(
-            {
-                "inventory": str(bench.inventory.path),
-                "probes": [_probe_status_json(bench, p, held) for p in probes],
-                "unknown": _unknown_json(unknown),
-                "unplaced": [_board_json(b) for b in unplaced],
-                "probe_rs_error": bench.probe_rs_error,
-            }
-        )
+        _emit_json(probe_list_json(bench, held))
         if bench.probe_rs_error:
             _err(f"can't tell which probes are on USB: {bench.probe_rs_error}")
         return 0
+    boards = bench.boards()
+    probes = bench.probes()
+    bench.listed()
+    unknown = undeclared(bench)
+    unplaced = [b for b in boards if b.placement is None]
     if not probes and not boards:
         _say(f"The inventory ({bench.inventory.path}) is empty.")
     for p in probes:
@@ -356,15 +297,6 @@ def _ports_table(bench: Bench, p: Probe, held: dict[str, Holder | None], *, head
     return table
 
 
-def _undeclared(bench: Bench) -> dict[str, list[ListedProbe]]:
-    declared = {p.selector.lower() for p in bench.probes()}
-    found: dict[str, list[ListedProbe]] = {}
-    for entry in bench.listed():
-        if entry.selector.base.lower() not in declared:
-            found.setdefault(entry.selector.base, []).append(entry)
-    return found
-
-
 @probe.command("show")
 @click.argument("name")
 @json_option
@@ -375,7 +307,7 @@ def probe_show(bench: Bench, name: str, as_json: bool) -> int:
     held = dict(bench.status())
     bench.listed()
     if as_json:
-        data = _probe_status_json(bench, p, held)
+        data = probe_status_json(bench, p, held)
         data["interfaces"] = [str(e.selector) for e in bench.interfaces(p)]
         _emit_json(data)
         return 0
@@ -420,7 +352,7 @@ def probe_add(
     """Add a probe."""
     p = bench.inventory.add_probe(name, selector, ports=ports, manual=manual, description=description, tags=tags)
     if as_json:
-        _emit_json(_probe_json(p))
+        _emit_json(probe_json(p))
     else:
         _say(f"Added probe {p.name} ({p.selector}, {_plural(p.ports, 'port')}).")
     return 0
@@ -458,7 +390,7 @@ def probe_set(
         remove_tags=untags,
     )
     if as_json:
-        _emit_json(_probe_json(p))
+        _emit_json(probe_json(p))
     else:
         _say(f"Updated probe {name}.")
     return 0
@@ -493,7 +425,7 @@ def board_list(bench: Bench, as_json: bool) -> int:
     """Show every board, placed or not (touches no hardware)."""
     boards = bench.boards()
     if as_json:
-        _emit_json([_board_json(b) for b in boards])
+        _emit_json([board_json(b) for b in boards])
         return 0
     if not boards:
         _say(f"No boards in the inventory ({bench.inventory.path}).")
@@ -523,9 +455,9 @@ def board_show(bench: Bench, name: str, as_json: bool) -> int:
     if probe is not None:
         bench.listed()
     if as_json:
-        data = _board_json(b)
+        data = board_json(b)
         if placement is not None and probe is not None:
-            data["placement"].update(_lease_json(held, placement.lock))
+            data["placement"].update(lease_json(held, placement.lock))
             data["placement"]["present"] = None if bench.probe_rs_error else bench.is_present(probe)
         _emit_json(data)
         return 0
@@ -613,7 +545,7 @@ def board_add(
         tags=tags,
     )
     if as_json:
-        _emit_json(_board_json(b))
+        _emit_json(board_json(b))
     else:
         where = f" on {b.placement.port_name}" if b.placement else ""
         _say(f"Added board {b.name}{where}.")
@@ -670,7 +602,7 @@ def board_set(
         remove_tags=untags,
     )
     if as_json:
-        _emit_json(_board_json(b))
+        _emit_json(board_json(b))
     else:
         _say(f"Updated board {name}.")
     return 0
@@ -685,7 +617,7 @@ def board_rename(bench: Bench, name: str, new: str, as_json: bool) -> int:
     """Rename a board, keeping its fields, tags and placement."""
     b = bench.rename_board(name, new, holder=_holder("probectl board rename"))
     if as_json:
-        _emit_json(_board_json(b))
+        _emit_json(board_json(b))
     else:
         _say(f"Renamed board {name} to {new}.")
     return 0
@@ -723,7 +655,7 @@ def place(bench: Bench, board_name: str, port: str, as_json: bool) -> int:
     if as_json:
         _emit_json(
             {
-                "board": _board_json(bench.inventory.board(board_name)),
+                "board": board_json(bench.inventory.board(board_name)),
                 "displaced": displaced.name if displaced else None,
             }
         )
@@ -741,7 +673,7 @@ def unplace(bench: Bench, board_name: str, as_json: bool) -> int:
     """Record that BOARD is off its port."""
     bench.unplace(board_name, holder=_holder("probectl unplace"))
     if as_json:
-        _emit_json(_board_json(bench.inventory.board(board_name)))
+        _emit_json(board_json(bench.inventory.board(board_name)))
     else:
         _say(f"Unplaced {board_name}.")
     return 0
@@ -977,7 +909,7 @@ def scan_cmd(
         report.warnings.append(f"specs weren't offered for {', '.join(unoffered)}: {where.why}")
     code = _scan_status(report, dry_run)
     if as_json:
-        _emit_json(_scan_json(report, dry_run))
+        _emit_json(scan_json(report, dry_run))
         if report.probe_rs_error:
             _err(f"can't scan: {report.probe_rs_error}")
     else:
@@ -989,52 +921,6 @@ def _scan_status(report: ScanReport, dry_run: bool) -> int:
     if report.probe_rs_error or report.needs_attention or report.errors:
         return 1
     return 1 if dry_run and any(r.changes for r in report.ports) else 0
-
-
-def _port_result_json(r: PortResult) -> dict[str, Any]:
-    data: dict[str, Any] = {
-        "port": r.port,
-        "outcome": r.outcome,
-        "message": r.message,
-        "board": r.board,
-        "spec": r.spec,
-        "changes": r.changes,
-        "locked": r.locked,
-    }
-    if r.found is not None:
-        ident = r.found.identity
-        data["read"] = {
-            "dpidr": ident.dpidr,
-            "vendor": ident.vendor,
-            "device_code": ident.device_code,
-            "family": ident.family,
-            "line": ident.line,
-            "lines": list(ident.lines),
-            "flash_kb": ident.flash_kb,
-            "package": ident.package,
-            "pins": ident.pins,
-            "core": ident.core,
-            "chip": r.found.attach.chip,
-            "device_id": r.found.device_id,
-        }
-        data["chip"] = r.found.chip
-        data["candidates"] = list(r.found.candidates)
-        data["suggested_name"] = r.found.suggested_name
-    return data
-
-
-def _scan_json(report: ScanReport, dry_run: bool) -> dict[str, Any]:
-    return {
-        "dry_run": dry_run,
-        "added": report.added,
-        "ports": [_port_result_json(r) for r in report.ports],
-        "absent": [{"name": p.name, "selector": p.selector} for p in report.absent],
-        "unknown": _unknown_json(report.unknown),
-        "needs_attention": [r.port for r in report.needs_attention],
-        "errors": [r.port for r in report.errors],
-        "probe_rs_error": report.probe_rs_error,
-        "warnings": report.warnings,
-    }
 
 
 def _print_scan(report: ScanReport, dry_run: bool) -> None:
