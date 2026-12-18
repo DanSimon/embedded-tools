@@ -80,8 +80,8 @@ whose ID can't be read (a protected chip, or a family probectl can't read) is mo
 
 ## CLI
 
-Every command except `run`, `shell` and `serve` takes `--json`, printing the same information as JSON on stdout (errors
-still go to stderr, with the same exit status). `probectl COMMAND --help` lists each command's options.
+Every command except `run`, `shell` and `serve` takes `--json`, printing the same information as JSON on stdout
+(errors still go to stderr, with the same exit status). `probectl COMMAND --help` lists each command's options.
 
 Inventory (none of these touch a target):
 
