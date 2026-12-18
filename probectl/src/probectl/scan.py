@@ -166,7 +166,11 @@ class ScanReport:
         return [r for r in self.ports if r.outcome == "error"]
 
 
-def _targets(bench: Bench, only: Sequence[str]) -> list[tuple[Probe, int]]:
+def scan_targets(bench: Bench, only: Sequence[str]) -> list[tuple[Probe, int]]:
+    """Return the probes and ports `scan(bench, only)` would go over, present or not.
+
+    Raises `BenchError` if `only` names a probe the inventory doesn't have, or a port it doesn't have.
+    """
     probes = bench.probes()
     if not only:
         return [(p, n) for p in probes for n in range(p.ports)]
@@ -446,10 +450,13 @@ def scan(
     dry_run: bool = False,
     clear_empty: bool = False,
     holder: Holder | None = None,
+    progress: Callable[[PortResult], None] | None = None,
 ) -> ScanReport:
     """Scan the ports of every declared, present probe (or just `only`: `swd4`, `swd4.2`) and fix the inventory.
 
     Ports someone holds are skipped. With `dry_run`, nothing changes and `identify` / `add_probe` aren't called.
+    `progress` is called with each port's result, held ports included, as soon as the port is done; a port that
+    reported no answer may end up as `empty` in the report, once scan finds its board elsewhere.
     """
     who = holder or holder_info(purpose="probectl scan")
     report = ScanReport()
@@ -477,7 +484,7 @@ def scan(
 
     chip_names = _ChipNames(bench, report)
     absent: set[str] = set()
-    for probe, port in _targets(bench, only):
+    for probe, port in scan_targets(bench, only):
         if probe.name in absent:
             continue
         if not bench.is_present(probe):
@@ -490,13 +497,15 @@ def scan(
         except Busy as e:
             holder_text = describe_holder(e.holders[0][1] if e.holders else None)
             report.ports.append(PortResult(probe.port_name(port), "held", f"in use by {holder_text}"))
-            continue
-        try:
-            report.ports.append(
-                _scan_port(bench, locks, probe, port, identify, dry_run, clear_empty, who, report, chip_names)
-            )
-        finally:
-            locks.release()
+        else:
+            try:
+                report.ports.append(
+                    _scan_port(bench, locks, probe, port, identify, dry_run, clear_empty, who, report, chip_names)
+                )
+            finally:
+                locks.release()
+        if progress is not None:
+            progress(report.ports[-1])
     _settle_moves(report, bench)
     specs = {b.name: b.spec for b in bench.boards()}
     report.ports = [replace(r, spec=specs.get(r.board)) if r.board else r for r in report.ports]
@@ -693,6 +702,22 @@ def _could_be_board(board: Board, identity: Identity) -> bool:
     return None in (board.device_code, identity.device_code) or board.device_code == identity.device_code
 
 
+def board_candidates(bench: Bench, found: Found) -> list[Board]:
+    """Return the inventory boards the target in `found` could be, as identify offers them: boards with no device ID
+    whose recorded DPIDR and device code don't differ from what was read, the board recorded on the port first, then
+    those of the family read."""
+    ident = found.identity
+    recorded_name = found.recorded.name if found.recorded else None
+
+    def order(b: Board) -> tuple[bool, bool]:
+        family = family_of(b.chip)
+        other_family = ident.family is not None and (family is None or family.name != ident.family)
+        return b.name != recorded_name, other_family
+
+    boards = [b for b in bench.inventory.boards() if b.device_id is None and _could_be_board(b, ident)]
+    return sorted(boards, key=order)
+
+
 #: How many chip candidates a scan message names before "and N more".
 SHOWN_CANDIDATES = 6
 
@@ -733,16 +758,7 @@ def _identify(
         return PortResult(
             found.port_name, "identify", f"unknown board: {what}{could}{recorded}", None, True, found, locked
         )
-    candidates = [b for b in inv.boards() if b.device_id is None and _could_be_board(b, ident)]
-    recorded_name = found.recorded.name if found.recorded else None
-
-    def order(b: Board) -> tuple[bool, bool]:
-        """The recorded board first, then boards of the family read."""
-        family = family_of(b.chip)
-        other_family = ident.family is not None and (family is None or family.name != ident.family)
-        return b.name != recorded_name, other_family
-
-    candidates.sort(key=order)
+    candidates = board_candidates(bench, found)
     answer = identify(found, candidates)
     if answer is None:
         return PortResult(found.port_name, "skipped", f"skipped: {what}", found=found, locked=locked)

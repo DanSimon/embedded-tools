@@ -149,16 +149,6 @@ def _int_or_clear(text: str | None) -> Any:
     return _int(text) if text else None
 
 
-def _port(text: str, bench: Bench) -> tuple[str, int]:
-    name, port = parse_port(text)
-    if port is None:
-        probe = bench.inventory.probe(name)
-        if probe.ports != 1:
-            raise BenchError(f"probe {name} has {probe.ports} ports: name one, as {name}.0")
-        port = 0
-    return name, port
-
-
 def _holder(purpose: str) -> Holder:
     repo, worktree = repo_and_worktree()
     return holder_info(purpose=purpose, repo=repo, worktree=worktree)
@@ -536,7 +526,7 @@ def board_add(
     b = bench.add_board(
         name,
         chip,
-        at=_port(at, bench) if at else None,
+        at=bench.inventory.port(at) if at else None,
         holder=_holder("probectl board add"),
         dpidr=_int(dpidr) if dpidr else None,
         device_code=_int(device_code) if device_code else None,
@@ -652,7 +642,7 @@ def place(bench: Bench, board_name: str, port: str, as_json: bool) -> int:
 
     Unplaces whatever was there.
     """
-    probe_name, n = _port(port, bench)
+    probe_name, n = bench.inventory.port(port)
     displaced = bench.place(board_name, probe_name, n, holder=_holder("probectl place"))
     if as_json:
         _emit_json(
