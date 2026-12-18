@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>probectl</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <h1>probectl</h1>
+    <span id="inventory" class="dim"></span>
+    <span class="spacer"></span>
+    <span id="actions"></span>
+    <span id="updated" class="dim"></span>
+  </header>
+  <div id="warnings"></div>
+  <main>
+    <div id="panels"></div>
+    <section>
+      <h2>Probes</h2>
+      <div id="probes"><p class="dim">Loading…</p></div>
+    </section>
+    <section>
+      <h2>Leases</h2>
+      <div id="leases"></div>
+    </section>
+    <section>
+      <h2>Unplaced boards</h2>
+      <div id="unplaced"></div>
+    </section>
+    <section>
+      <h2>On USB, not in the inventory</h2>
+      <div id="unknown"></div>
+    </section>
+  </main>
+</body>
+</html>

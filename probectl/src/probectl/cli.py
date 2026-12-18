@@ -6,9 +6,11 @@ import functools
 import json
 import os
 import shlex
+import signal
 import sqlite3
 import subprocess
 import sys
+import webbrowser
 from collections.abc import Callable, Sequence
 from typing import Any, TextIO, TypeVar
 
@@ -1148,6 +1150,55 @@ def which(
         )
     else:
         click.echo(selector)
+    return 0
+
+
+# Web UI
+
+
+@cli.command()
+@click.option(
+    "--host",
+    default="127.0.0.1",
+    show_default=True,
+    help="Address to listen on. There's no authentication: put any address but loopback behind a proxy that has it.",
+)
+@click.option("--port", type=int, default=7878, show_default=True, help="Port to listen on (0 picks a free one).")
+@click.option(
+    "--allowed-host",
+    "allowed_hosts",
+    multiple=True,
+    metavar="NAME",
+    help="Also answer API requests for this hostname, as a reverse proxy forwards them. Repeatable.",
+)
+@spec_dir_option
+@click.option("--open", "open_browser", is_flag=True, help="Open the page in the default browser.")
+def serve(host: str, port: int, allowed_hosts: tuple[str, ...], spec_dir: str | None, open_browser: bool) -> int:
+    """Serve a web page and JSON API over the bench: probes, boards, leases and scans.
+
+    Runs until Ctrl-C or SIGTERM. A scan in progress stops with it.
+    """
+    from probectl.web import App, make_server
+    from probectl.web.server import is_loopback
+
+    server = make_server(App(spec_dir=spec_dir, allowed_hosts=allowed_hosts), host, port)
+    if not is_loopback(host):
+        _warn(f"listening on {host} without authentication: anything that reaches it can scan and add boards")
+    _say(f"Serving the bench at {server.url} (Ctrl-C stops)")
+
+    def stop(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    if open_browser:
+        webbrowser.open(server.url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        server.server_close()
     return 0
 
 

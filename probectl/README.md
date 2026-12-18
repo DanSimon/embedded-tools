@@ -15,6 +15,7 @@ Probectl is useful when working with multiple debug probes being used by multipl
   up to date when boards move. For a new board, it offers the probe-rs chip names the chip could be, and the specs
   that fit that chip
 - **`probectl run`**: lease a board, point `PROBE_RS_PROBE` at it, and run a command
+- **`probectl serve`**: a web page over the bench: its probes, boards and leases (see "Web UI" below)
 
 The CLI is built on click and rich. For what touches hardware, see "Hardware access" below.
 
@@ -79,7 +80,7 @@ whose ID can't be read (a protected chip, or a family probectl can't read) is mo
 
 ## CLI
 
-Every command except `run` and `shell` takes `--json`, printing the same information as JSON on stdout (errors
+Every command except `run`, `shell` and `serve` takes `--json`, printing the same information as JSON on stdout (errors
 still go to stderr, with the same exit status). `probectl COMMAND --help` lists each command's options.
 
 Inventory (none of these touch a target):
@@ -280,6 +281,39 @@ probectl run --spec widget5_1 -- probe-rs download --chip nRF54L15 widget.elf
 # .cargo/config.toml
 runner = "probectl run --spec widget5_1 -- probe-rs run --chip nRF54L15"
 ```
+
+## Web UI
+
+`probectl serve [--host ADDR] [--port P] [--allowed-host NAME]... [--spec-dir DIR] [--open]` serves a page and a
+JSON API over the bench, on `http://127.0.0.1:7878/` by default, until Ctrl-C or SIGTERM. `--open` opens the page in
+the default browser.
+
+The page shows every probe with its ports, boards, presence and leases, the held leases with their holders (purpose,
+repo, worktree, pid, host and how long), the unplaced boards, and the probes on USB that aren't in the inventory. It
+refreshes every 2 s while it's open, and touches no target to do so.
+
+The API is under `/api/`, and answers with the CLI's `--json` shapes: `GET /api/bench` has the keys of
+`probectl probe list --all --json`, plus `boards` (every board), `leases` (as `probectl status --json`) and
+`warnings`. Errors are `{"error": ..., "holder": ...}`, with status 400 (bad input), 403 (a refused request), 404 (no
+such board or probe), 409 (a held port, or a busy server) or 502 (probe-rs failed).
+
+### Security
+
+The server has no authentication: it acts as the user who runs it, on their inventory and leases. Anything that can
+reach its address can use it. By default that's the machine itself. To serve it further, bind it with `--host` to an
+address that only an authenticating reverse proxy reaches, and name the hostname the proxy forwards with
+`--allowed-host`. For any other address but loopback, the server prints a warning.
+
+A web page on another site, open in the same browser, can still send requests to the server. Even a read can touch
+hardware, so every `/api/` request must pass three checks, or gets 403:
+
+- its `Host` names `127.0.0.1`, `localhost`, `::1`, the `--host` address or an `--allowed-host`, which stops a DNS
+  rebinding page;
+- it carries the header `X-Probectl: 1`, which a cross-site page can't send without a CORS preflight, and the server
+  doesn't answer preflights;
+- a write is a `POST` with a JSON body (`Content-Type: application/json`), which a cross-site form can't send.
+
+The page's own files are served without these checks, and forbid being framed by another site.
 
 ## Python API
 

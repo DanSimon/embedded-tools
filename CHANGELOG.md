@@ -14,6 +14,9 @@ and edeploy, which release together under one version and one tag (`v<version>`)
   failing test's captured log lists them; they also reach `caplog`.
 - pytest-hwi: on a terminal, a run with rig tests shows the running test, its rig, its step and the elapsed time at
   the end of pytest's progress line, cleared when the test ends. With `-v`, the steps print under each test.
+- probectl: `probectl serve` serves a web page and JSON API over the bench: probes, ports, boards and presence,
+  held leases with their holders, unplaced boards, and probes on USB that aren't in the inventory. It listens on
+  loopback by default; `--host` and `--allowed-host` put it behind an authenticating reverse proxy.
 
 ### Changed
 
