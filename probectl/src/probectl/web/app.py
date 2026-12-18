@@ -1,5 +1,5 @@
-"""What the server's requests share: where the inventory and specs are, the cached `probe-rs list`, and the API's
-request and error types."""
+"""What the server's requests share: where the inventory and specs are, the cached `probe-rs list` and chip names,
+and the scans."""
 
 from __future__ import annotations
 
@@ -8,54 +8,16 @@ import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from probectl.bench import Bench
 from probectl.inventory import Inventory
-from probectl.locks import Holder
 from probectl.probe_rs import ListedProbe, ProbeRs, ProbeRsError
+from probectl.specs import SpecDir
+from probectl.web.scans import Scans
 
 #: How long one `probe-rs list` result serves every request: it enumerates USB, the slow part of a refresh.
 LIST_TTL_S = 2.0
-
-
-class ApiError(Exception):
-    """An API request failed: the HTTP status to answer with, the message, and who holds a busy port."""
-
-    def __init__(self, status: int, message: str, holder: Holder | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.holder = holder
-
-
-@dataclass
-class Request:
-    """One API request: its path's parameters, its query string, and its JSON body (None for a GET)."""
-
-    method: str
-    path: str
-    params: dict[str, str] = field(default_factory=dict)
-    query: dict[str, str] = field(default_factory=dict)
-    body: Any = None
-
-    def field(self, name: str, kind: type, *, default: Any = ..., optional: bool = False) -> Any:
-        """Return the body's `name`, checked to be a `kind` (or None, when `optional`).
-
-        Raises `ApiError` (400) if the body isn't an object, or the field is missing without a default or has
-        another type.
-        """
-        if not isinstance(self.body, dict):
-            raise ApiError(400, "the body must be a JSON object")
-        if name not in self.body or (self.body[name] is None and optional):
-            if default is ...:
-                raise ApiError(400, f"missing field {name!r}")
-            return default
-        value = self.body[name]
-        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-            raise ApiError(400, f"field {name!r} must be a {kind.__name__}")
-        return value
 
 
 class CachedProbeRs(ProbeRs):
@@ -104,6 +66,22 @@ class App:
         self.spec_dir = spec_dir
         self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts)
         self.probe_rs = CachedProbeRs()
+        self.scans = Scans()
+        self._chips_lock = threading.Lock()
+        self._chips: list[str] | None = None
+
+    @property
+    def specs(self) -> SpecDir:
+        """Where the intake forms find specs."""
+        return SpecDir.find(self.spec_dir)
+
+    def chip_names(self) -> list[str]:
+        """Return every chip name probe-rs knows, listed once for the server's life. Raises `ProbeRsError` if
+        probe-rs can't list them (and lists them again next time)."""
+        with self._chips_lock:
+            if self._chips is None:
+                self._chips = self.probe_rs.chip_list()
+            return self._chips
 
     @contextmanager
     def bench(self, *, create: bool = False, fresh: bool = False) -> Iterator[Bench]:

@@ -21,7 +21,8 @@ from probectl.errors import BenchError, NotFound, NotPresent
 from probectl.locks import Busy
 from probectl.probe_rs import ProbeRsError
 from probectl.web.api import ROUTES
-from probectl.web.app import ApiError, App, Request
+from probectl.web.app import App
+from probectl.web.request import ApiError, Request
 
 #: The header every API request carries. A cross-site page can't send it without a CORS preflight, which the server
 #: doesn't answer.

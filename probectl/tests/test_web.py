@@ -5,13 +5,16 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from conftest import Cli, World
-from probectl import Bench, Locks
+import probectl.web.scans
+from conftest import SERIAL, Cli, World
+from probectl import Bench, Locks, PortResult, ScanReport, scan
 from probectl.web import App, make_server
 from probectl.web.server import Server, host_name, is_loopback
 
@@ -61,7 +64,7 @@ class Client:
 def server(world: World) -> Iterator[Client]:
     """`probectl serve` on a free loopback port, in a thread, over the test's inventory and lock directory."""
     srv = make_server(App(allowed_hosts=[PROXY_HOST]), "127.0.0.1", 0)
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     yield Client(srv.server_address[1])
     srv.shutdown()
@@ -98,7 +101,7 @@ def test_bench_warns_without_probe_rs(world: World, monkeypatch: pytest.MonkeyPa
     """With no probe-rs, the bench still loads, with presence unknown and a warning."""
     monkeypatch.setenv("PROBECTL_PROBE_RS", "/nonexistent/probe-rs")
     srv = make_server(App(), "127.0.0.1", 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
     try:
         status, data = Client(srv.server_address[1]).get("/api/bench")
     finally:
@@ -181,3 +184,294 @@ def test_serve_command(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
     code, out, err = cli("serve", "--host", "0.0.0.0", "--port", "0", "--allowed-host", PROXY_HOST)
     assert code == 0
     assert "without authentication" in err
+
+
+# Scans and intake
+
+SEL2 = f"1209:0001-2:{SERIAL}"
+
+
+def wait_scan(server: Client) -> dict[str, Any]:
+    """Return the current scan once it's no longer running."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        status, data = server.get("/api/scans/current")
+        assert status == 200
+        if data["state"] != "running":
+            return data
+        time.sleep(0.02)
+    raise AssertionError("the scan didn't finish")
+
+
+def run_scan(server: Client, body: Any = None) -> dict[str, Any]:
+    status, data = server.post("/api/scans", body or {})
+    assert status == 200, data
+    return wait_scan(server)
+
+
+def by_port(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {p["port"]: p for p in data["ports"]}
+
+
+def as_cli(report: dict[str, Any]) -> dict[str, Any]:
+    """A scan report from the API without what the server adds for the intake forms."""
+    ports = [{k: v for k, v in p.items() if k not in ("boards", "described")} for p in report["ports"]]
+    return {**report, "ports": ports}
+
+
+def identify_body(port: dict[str, Any], **answer: Any) -> dict[str, Any]:
+    """The identify request the page sends for a port of the scan report."""
+    read = port["read"]
+    return {"port": port["port"], "device_id": read["device_id"], "dpidr": read["dpidr"], **answer}
+
+
+@pytest.fixture
+def unknown54(four_port: Bench, world: World) -> Bench:
+    """`four_port` plus an nRF54L15 on port 2 that the inventory doesn't know."""
+    world.target(SEL2, "nRF54L", [0x777, 0x1])
+    return four_port
+
+
+def test_scan_is_the_cli_json(server: Client, unknown54: Bench, cli: Cli) -> None:
+    """A scan through the API reports what `scan --json` does, plus the intake forms' fields."""
+    data = run_scan(server)
+    assert data["state"] == "done" and data["error"] is None
+    _, out, _ = cli("scan", "--json", "--no-input")
+    assert as_cli(data["report"]) == json.loads(out)
+    assert data["ports"] == data["report"]["ports"]
+    port = by_port(data)["swd4.2"]
+    assert port["outcome"] == "identify"
+    assert port["described"] == ["nRF54L15", "device ID 0000077700000001"]
+    assert port["boards"] == []
+
+
+def test_scan_of_one_port(server: Client, unknown54: Bench) -> None:
+    assert list(by_port(run_scan(server, {"only": ["swd4.1"]}))) == ["swd4.1"]
+    status, data = server.post("/api/scans", {"only": ["nope.1"]})
+    assert status == 400 and "no probe nope" in data["error"]
+    assert server.post("/api/scans", {"only": "swd4"})[0] == 400
+
+
+def test_no_scan_yet(server: Client) -> None:
+    assert server.get("/api/scans/current") == (200, {"state": "none", "ports": [], "report": None})
+
+
+@pytest.fixture
+def stalled(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    """Makes the server's scans report swd4.0, then wait until the event is set."""
+    go = threading.Event()
+
+    def scan(bench: Bench, only: Any, *, progress: Any, **kw: Any) -> ScanReport:
+        result = PortResult("swd4.0", "empty", "nothing answers")
+        progress(result)
+        go.wait(10)
+        return ScanReport(ports=[result])
+
+    monkeypatch.setattr(probectl.web.scans, "scan", scan)
+    yield go
+    go.set()
+
+
+def test_one_scan_at_a_time(server: Client, four_port: Bench, stalled: threading.Event) -> None:
+    """While a scan runs, its results so far are shown, and another scan or an identify is refused."""
+    assert server.post("/api/scans", {})[0] == 200
+    status, data = server.get("/api/scans/current")
+    deadline = time.monotonic() + 5
+    while not data["ports"] and time.monotonic() < deadline:
+        status, data = server.get("/api/scans/current")
+    assert data["state"] == "running" and [p["port"] for p in data["ports"]] == ["swd4.0"] and data["report"] is None
+    status, data = server.post("/api/scans", {})
+    assert status == 409 and "a scan is running" in data["error"]
+    status, data = server.post("/api/identify", {"port": "swd4.0", "kind": "existing", "name": "dk52-a"})
+    assert status == 409 and "a scan is running" in data["error"]
+    stalled.set()
+    assert wait_scan(server)["state"] == "done"
+    assert server.post("/api/scans", {})[0] == 200
+
+
+def test_failed_scan(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    def scan(*args: Any, **kw: Any) -> ScanReport:
+        raise RuntimeError("probe fell off")
+
+    monkeypatch.setattr(probectl.web.scans, "scan", scan)
+    data = run_scan(server)
+    assert data["state"] == "failed" and data["error"] == "probe fell off"
+    assert server.post("/api/scans", {})[0] == 200
+
+
+def test_identify_new_board(server: Client, unknown54: Bench) -> None:
+    """A new board is recorded as `scan -i` records it, and only its port's result changes."""
+    before = run_scan(server)
+    port = by_port(before)["swd4.2"]
+    body = identify_body(port, kind="new", name="dk54-c", chip="nRF54L15", description="spare", tags="ci lab")
+    status, data = server.post("/api/identify", body)
+    assert status == 200, data
+    assert data["port"]["outcome"] == "identified"
+    assert data["port"]["message"].startswith("added new board dk54-c: nRF54L15")
+    bench = Bench.open()
+    board = bench.inventory.board("dk54-c")
+    bench.close()
+    assert (board.chip, board.device_id, board.description, board.tags) == (
+        "nRF54L15",
+        "0000077700000001",
+        "spare",
+        {"ci", "lab"},
+    )
+    assert board.placement is not None and board.placement.port_name == "swd4.2"
+    after = wait_scan(server)
+    assert by_port(after)["swd4.2"] == data["port"]
+    assert {k: v for k, v in by_port(after).items() if k != "swd4.2"} == {
+        k: v for k, v in by_port(before).items() if k != "swd4.2"
+    }
+    assert after["report"]["needs_attention"] == []
+    status, data = server.post("/api/identify", {**body, "name": "dk54-d"})
+    assert status == 409 and "left no swd4.2 to identify" in data["error"]
+
+
+def test_identify_existing_board(server: Client, unknown54: Bench) -> None:
+    """The existing boards offered are those the CLI offers, and picking one records the target's device ID."""
+    unknown54.inventory.add_board("old54", "nRF54L15", spec="nrf54l15dk")
+    offered: list[list[str]] = []
+    scan(unknown54, ["swd4.2"], identify=lambda found, boards: offered.append([b.name for b in boards]))
+    port = by_port(run_scan(server))["swd4.2"]
+    assert [b["name"] for b in port["boards"]] == offered[0] == ["old54"]
+    status, data = server.post("/api/identify", identify_body(port, kind="existing", name="old54"))
+    assert status == 200, data
+    assert data["port"]["outcome"] == "identified" and data["port"]["spec"] == "nrf54l15dk"
+    bench = Bench.open()
+    board = bench.inventory.board("old54")
+    bench.close()
+    assert board.device_id == "0000077700000001"
+    assert board.placement is not None and board.placement.port_name == "swd4.2"
+
+
+def test_identify_refuses_a_changed_target(server: Client, unknown54: Bench, world: World) -> None:
+    """A target whose device ID changed since the scan is refused, and nothing is written."""
+    port = by_port(run_scan(server))["swd4.2"]
+    world.target(SEL2, "nRF54L", [0x999, 0x1])
+    status, data = server.post("/api/identify", identify_body(port, kind="new", name="dk54-c", chip="nRF54L15"))
+    assert status == 409
+    assert data["error"] == "the target on swd4.2 changed since the scan: scan again"
+    assert "dk54-c" not in {b.name for b in unknown54.boards()}
+    assert by_port(wait_scan(server))["swd4.2"]["outcome"] == "identify"
+
+
+def test_identify_held_port(server: Client, unknown54: Bench) -> None:
+    port = by_port(run_scan(server))["swd4.2"]
+    other = Locks()
+    holder = {"pid": 7, "purpose": "flash"}
+    other.acquire(["port/swd4.2"], holder)
+    try:
+        status, data = server.post("/api/identify", identify_body(port, kind="new", name="dk54-c", chip="nRF54L15"))
+    finally:
+        other.release()
+    assert status == 409 and "pid 7" in data["error"] and data["holder"] == holder
+    assert "dk54-c" not in {b.name for b in unknown54.boards()}
+
+
+def test_identify_checks_the_answer(server: Client, unknown54: Bench, specs: Path, world: World) -> None:
+    """A spec for another chip, a bad or taken name, and an unknown board are refused before anything is read."""
+    port = by_port(run_scan(server))["swd4.2"]
+    calls = len(world.calls())
+    for answer, status, error in [
+        ({"kind": "new", "name": "x", "chip": "nRF54L15", "spec": "dk52"}, 400, "is for a nRF52833_xxAA"),
+        ({"kind": "new", "name": "bad name", "chip": "nRF54L15"}, 400, "invalid board name"),
+        ({"kind": "new", "name": "dk52-a", "chip": "nRF54L15"}, 400, "already exists"),
+        ({"kind": "new", "name": "x", "chip": ""}, 400, "needs a chip"),
+        ({"kind": "existing", "name": "nope"}, 404, "no board nope"),
+        ({"kind": "maybe", "name": "x"}, 400, "new or existing"),
+    ]:
+        got, data = server.post("/api/identify", identify_body(port, **answer))
+        assert (got, error in data["error"]) == (status, True), data
+    assert len(world.calls()) == calls
+    status, data = server.post("/api/identify", identify_body(port, kind="new", name="x", chip="nRF54L15", spec="dk54"))
+    assert (status, data.get("warnings")) == (200, []), data
+
+
+@pytest.fixture
+def specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A specs directory in `$BOARDSPEC_DIR`: an nRF54L15 board, an nRF52833 board, and one naming no chip."""
+    directory = tmp_path / "specs"
+    directory.mkdir()
+    for name, chip in [("dk54", "nRF54L15"), ("dk52", "nRF52833_xxAA")]:
+        (directory / f"{name}.yaml").write_text(f"board:\n  description: {name} board\nprobe:\n  chip: {chip}\n")
+    (directory / "anything.yaml").write_text("board:\n  description: anything\n")
+    monkeypatch.setenv("BOARDSPEC_DIR", str(directory))
+    return directory
+
+
+def test_specs(server: Client, specs: Path) -> None:
+    status, data = server.get("/api/specs?chip=nrf54l15")
+    assert status == 200
+    assert data["specs"] == [{"name": "dk54", "chip": "nRF54L15", "description": "dk54 board"}]
+    assert data["dir"] == str(specs) and data["warning"] is None
+    assert [s["name"] for s in server.get("/api/specs")[1]["specs"]] == ["anything", "dk52", "dk54"]
+
+
+def test_specs_without_a_directory(server: Client) -> None:
+    status, data = server.get("/api/specs?chip=nRF54L15")
+    assert status == 200 and data["specs"] == [] and "BOARDSPEC_DIR" in data["warning"]
+
+
+def test_chips(server: Client, world: World) -> None:
+    status, data = server.get("/api/chips?prefix=stm32g03")
+    assert status == 200
+    assert data["chips"] and all(c.lower().startswith("stm32g03") for c in data["chips"])
+    assert server.get("/api/chips?prefix=stm32g04")[0] == 200
+    assert world.calls().count("chip list") == 1
+
+
+def test_add_board(server: Client, four_port: Bench, specs: Path) -> None:
+    """Adding a board places it on a free port, refuses a held one naming its holder, and returns the CLI's errors as
+    400."""
+    status, data = server.post(
+        "/api/boards",
+        {"name": "b1", "chip": "nRF54L15", "port": "swd4.2", "spec": "dk54", "tags": ["ci"], "dpidr": "0x2ba01477"},
+    )
+    assert status == 200, data
+    assert data["board"]["placement"]["port_name"] == "swd4.2" and data["board"]["dpidr"] == 0x2BA01477
+    assert data["board"]["tags"] == ["ci"] and data["warnings"] == []
+    other = Locks()
+    holder = {"pid": 7, "purpose": "flash"}
+    other.acquire(["port/swd4.3"], holder)
+    try:
+        status, data = server.post("/api/boards", {"name": "b2", "chip": "nRF54L15", "port": "swd4.3"})
+    finally:
+        other.release()
+    assert status == 409 and data["holder"] == holder
+    assert "b2" not in {b.name for b in four_port.boards()}
+    for body, error in [
+        ({"name": "b1", "chip": "nRF54L15"}, "already exists"),
+        ({"name": "b3", "chip": "nRF54L15", "spec": "dk52"}, "is for a nRF52833_xxAA"),
+        ({"name": "b3", "chip": "nRF54L15", "port": "swd4"}, "has 4 ports"),
+        ({"name": "b3", "chip": "nRF54L15", "dpidr": "x"}, "must be a number"),
+        ({"name": "b3", "chip": "nRF54L15", "tags": ["no tag"]}, "invalid tag"),
+        ({"name": "b 3", "chip": "nRF54L15"}, "invalid board name"),
+    ]:
+        status, data = server.post("/api/boards", body)
+        assert (status, error in data["error"]) == (400, True), data
+    status, data = server.post("/api/boards", {"name": "b3", "chip": "nRF54L15", "spec": "missing"})
+    assert status == 200 and "no spec missing" in data["warnings"][0]
+
+
+def test_add_probe(server: Client, four_port: Bench) -> None:
+    status, data = server.post(
+        "/api/probes", {"name": "swd2", "selector": "1209:0001:NEW1", "ports": 2, "manual": True, "tags": "lab"}
+    )
+    assert status == 200, data
+    assert data["probe"] == {
+        "name": "swd2",
+        "selector": "1209:0001:NEW1",
+        "ports": 2,
+        "manual": True,
+        "description": "",
+        "tags": ["lab"],
+    }
+    for body, error in [
+        ({"name": "swd2", "selector": "1209:0001:NEW2"}, "already exists"),
+        ({"name": "swd3", "selector": "1209:0001:NEW1"}, "already has selector"),
+        ({"name": "swd3", "selector": "1209:0001:NEW3", "ports": 0}, "at least one port"),
+        ({"name": "swd3", "selector": "1209:0001:NEW3", "ports": "2"}, "must be a int"),
+    ]:
+        status, data = server.post("/api/probes", body)
+        assert (status, error in data["error"]) == (400, True), data
