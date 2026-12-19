@@ -46,10 +46,10 @@ an install of a probectl release always gets the same swdprobe.
 and `Cargo.toml` show the git dependency at the tag for projects elsewhere.
 
 `pytest-hwi/tests/test_release.py` checks that the six versions match (and the crates' in their cargo lock files),
-that the five references name `v<version>` and the swdprobe reference names a release tag, that the install docs name only that tag and install pytest-hwi from
-`subdirectory=pytest-hwi`, that the changelog's latest release section is the version's (once there is one), and
-that the license copies in `pytest-hwi/`, `probectl/`, `boardspec/`, `boardspec-macros/`, `boardspec-py/` and
-`edeploy/` match the ones at the root.
+that the five references name `v<version>` and the swdprobe reference names a release tag, that the install docs
+name only that tag and install pytest-hwi from `subdirectory=pytest-hwi`, that the changelog's latest release
+section is the version's (once there is one), and that the license copies in `pytest-hwi/`, `probectl/`,
+`boardspec/`, `boardspec-macros/`, `boardspec-py/` and `edeploy/` match the ones at the root.
 
 ## Procedure
 
