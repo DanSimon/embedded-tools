@@ -1151,7 +1151,7 @@ def which(
     "--host",
     default="127.0.0.1",
     show_default=True,
-    help="Address to listen on. There's no authentication: put any address but loopback behind a proxy that has it.",
+    help="Address to listen on. There's no authentication: anything that reaches it can use the page.",
 )
 @click.option("--port", type=int, default=7878, show_default=True, help="Port to listen on (0 picks a free one).")
 @click.option(

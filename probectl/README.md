@@ -15,8 +15,8 @@ Probectl is useful when working with multiple debug probes being used by multipl
   up to date when boards move. For a new board, it offers the probe-rs chip names the chip could be, and the specs
   that fit that chip
 - **`probectl run`**: lease a board, point `PROBE_RS_PROBE` at it, and run a command
-- **`probectl serve`**: a web page over the bench: its probes, boards and leases, scans, and adding boards and
-  probes (see "Web UI" below)
+- **`probectl serve`**: a web page over the bench: its probes, boards and leases, scans, adding boards and probes,
+  and esp32-swd probes' status, polling and current (see "Web UI" below)
 
 The CLI is built on click and rich. For what touches hardware, see "Hardware access" below.
 
@@ -320,16 +320,48 @@ The API is under `/api/`, and answers with the CLI's `--json` shapes:
 | `POST /api/probes` | add a probe: `name`, `selector`, `ports`, `manual`, `description`, `tags` |
 | `GET /api/specs?chip=C` | the specs whose `probe.chip` is C (every spec without `chip`), with their descriptions |
 | `GET /api/chips?prefix=P` | probe-rs's chip names starting with P |
+| `GET /api/probes/NAME/esp32-swd` | the esp32-swd panel: `available` (swdprobe is installed), `found`, `status` (firmware, features, port and interface counts, `routes`), `ports` (each port's interface, target, DPIDR and polling), `polling`, `current`, `warning`, `errors`, `note`, and `paused` (the leased port and its holder) |
+| `POST /api/probes/NAME/esp32-swd/polling` | `{"port": 2, "on": false}`, or without `port` for every port; 409 while a port of the probe is leased |
 
 Errors are `{"error": ..., "holder": ...}`, with status 400 (bad input), 403 (a refused request), 404 (no
 such board or probe), 409 (a held port, or a busy server) or 502 (probe-rs failed).
 
+### esp32-swd probes
+
+A probe whose selector is `1209:0001:SERIAL` gets an esp32-swd button, which opens a panel read through `swdprobe`,
+the esp32-swd firmware's host library. It's an optional dependency, for Python 3.12 or later:
+
+```
+uv tool install "probectl[esp32-swd] @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl"
+```
+
+Without it, the panel says what to install. The panel shows:
+
+- the probe's firmware version and features, and its port and interface counts;
+- each port's USB interface, its target (`present` with its DPIDR, `absent` or `unknown`) and whether the probe polls
+  it. A port no interface is routed to shows `not routed`, and one whose interface another client holds `in use`;
+- the current monitor's reading (current, bus voltage and power), with a line of the readings since the panel
+  opened, up to 5 minutes.
+
+A switch per port, and one for every port, turns the probe's background polling on or off. The setting lasts until
+the probe reboots.
+
+The server reads a probe only while a page shows its panel: the current about once a second, the rest at most every
+5 s. A read claims a USB interface for a few milliseconds, and probe-rs fails if it opens the probe at that moment.
+So while probectl shows any of the probe's ports leased, the server doesn't read the probe or switch its polling: the
+panel shows its last reading, paused, naming the holder. A probe-rs run without a probectl lease isn't seen, and can
+collide with a read while a panel is open.
+
+probectl leases port N of a probe through USB interface N. When the probe has an interface routed to another port,
+the panel warns which port each such lease reaches. The page doesn't move interfaces: `swdprobe select` does.
+
 ### Security
 
 The server has no authentication: it acts as the user who runs it, on their inventory and leases. Anything that can
-reach its address can use it. By default that's the machine itself. To serve it further, bind it with `--host` to an
-address that only an authenticating reverse proxy reaches, and name the hostname the proxy forwards with
-`--allowed-host`. For any other address but loopback, the server prints a warning.
+reach its address can use it, to scan, add boards and switch polling as well as to look. By default that's the
+machine itself. To serve it further, bind it with `--host` to an address a reverse proxy reaches, and name the
+hostname the proxy forwards with `--allowed-host`: everything that can reach the proxy can then use the page, unless
+the proxy authenticates. For any other address but loopback, the server prints a warning.
 
 A web page on another site, open in the same browser, can still send requests to the server. Even a read can touch
 hardware, so every `/api/` request must pass three checks, or gets 403:

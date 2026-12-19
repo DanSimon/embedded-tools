@@ -3,6 +3,11 @@
 
 const BENCH_POLL_MS = 2000;
 const SCAN_POLL_MS = 1000;
+const SWD_POLL_MS = 1000;
+// How much current history an esp32-swd panel keeps.
+const SWD_HISTORY_MS = 5 * 60 * 1000;
+// esp32-swd probes have this VID:PID (as do other pid.codes test devices: the server tells them apart).
+const SWD_VID_PID = "1209:0001:";
 
 const state = {
   bench: null,
@@ -14,6 +19,8 @@ const state = {
   scanClosed: false,
   // Identify forms by port and target, so a redraw keeps what's typed in them.
   forms: new Map(),
+  // esp32-swd panels by probe name: their element, whether open, the last reading and the current history.
+  swd: new Map(),
 };
 
 // How each scan outcome is styled, as the CLI styles it.
@@ -196,9 +203,16 @@ function probeCard(probe, boards, results) {
       tags(probe.tags),
       probe.description && h("span", { class: "dim" }, probe.description),
       h("span", { class: "spacer" }),
+      isSwd(probe) &&
+        h(
+          "button",
+          { class: "small", title: "esp32-swd status, polling and current", onclick: () => toggleSwd(probe.name) },
+          swdPanel(probe.name).open ? "Hide esp32-swd" : "esp32-swd",
+        ),
       scanButton([probe.name], "Scan probe", probe.present === false),
     ),
     table(["Port", "Board", "Chip", "Spec", "Tags", "Lease", "Last scan", ""], rows),
+    isSwd(probe) && swdPanel(probe.name).open && swdPanel(probe.name).el,
   );
 }
 
@@ -805,6 +819,243 @@ function openAddProbe(unknown) {
     }
   });
   openForm("Add probe", form);
+}
+
+// esp32-swd panels: read only while open and the page is visible; the server pauses them while a port is leased.
+
+function isSwd(probe) {
+  return probe.selector.toLowerCase().startsWith(SWD_VID_PID);
+}
+
+function swdPanel(name) {
+  let panel = state.swd.get(name);
+  if (!panel) {
+    panel = { el: h("div", { class: "swd" }), open: false, running: false, data: null, error: null, history: [] };
+    state.swd.set(name, panel);
+  }
+  return panel;
+}
+
+function toggleSwd(name) {
+  const panel = swdPanel(name);
+  panel.open = !panel.open;
+  if (panel.open) {
+    drawSwd(name);
+    pollSwd(name);
+  }
+  renderBench();
+}
+
+async function pollSwd(name) {
+  const panel = swdPanel(name);
+  if (panel.running) return;
+  panel.running = true;
+  try {
+    while (panel.open) {
+      if (document.visibilityState === "visible") await refreshSwd(name);
+      await new Promise((resolve) => setTimeout(resolve, SWD_POLL_MS));
+    }
+  } finally {
+    panel.running = false;
+  }
+}
+
+async function refreshSwd(name) {
+  const panel = swdPanel(name);
+  try {
+    panel.data = await api(`api/probes/${encodeURIComponent(name)}/esp32-swd`);
+    panel.error = null;
+    recordCurrent(panel);
+  } catch (e) {
+    panel.error = e.message;
+  }
+  drawSwd(name);
+}
+
+function recordCurrent(panel) {
+  const current = panel.data.current;
+  const now = Date.now();
+  const last = panel.history[panel.history.length - 1];
+  if (!panel.data.paused && current?.state === "ok" && (!last || last.sample !== current.sample)) {
+    panel.history.push({ t: now, sample: current.sample, ma: current.current_ma });
+  }
+  while (panel.history.length && panel.history[0].t < now - SWD_HISTORY_MS) panel.history.shift();
+}
+
+async function setSwdPolling(name, port, on) {
+  const panel = swdPanel(name);
+  try {
+    const body = port === null ? { on } : { port, on };
+    await api(`api/probes/${encodeURIComponent(name)}/esp32-swd/polling`, body);
+    panel.error = null;
+  } catch (e) {
+    panel.error = e.holder ? `${e.message} (${describeHolder(e.holder)})` : e.message;
+  }
+  await refreshSwd(name);
+}
+
+const TARGET_CLASSES = {
+  present: "ok",
+  absent: "dim",
+  unknown: "warn",
+  "not routed": "dim",
+  "in use": "warn",
+  error: "bad",
+};
+
+function hex(n) {
+  return n === null || n === undefined ? "" : `0x${n.toString(16).padStart(8, "0")}`;
+}
+
+function targetCell(port) {
+  const text = port.target === "present" && port.dpidr !== null ? `present, DPIDR ${hex(port.dpidr)}` : port.target;
+  return h("span", { class: TARGET_CLASSES[port.target] || "", title: port.error || "" }, text);
+}
+
+function currentText(current) {
+  if (!current) return h("span", { class: "dim" }, "-");
+  switch (current.state) {
+    case "ok":
+      return h(
+        "span",
+        {},
+        h("strong", {}, `${current.current_ma.toFixed(2)} mA`),
+        h(
+          "span",
+          { class: "dim" },
+          ` · ${Math.round(current.bus_voltage_mv)} mV · ${current.power_mw.toFixed(1)} mW`,
+        ),
+      );
+    case "none":
+      return h("span", { class: "dim" }, "no monitor in this build");
+    case "absent":
+      return h("span", { class: "warn" }, "monitor not answering");
+    case "in use":
+      return h("span", { class: "warn", title: "another client, such as probe-rs, holds the probe" }, "in use");
+    default:
+      return h("span", { class: "bad" }, current.error || current.state);
+  }
+}
+
+function svg(tag, attrs, ...children) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, value);
+  el.append(...children);
+  return el;
+}
+
+// The current history as a line, scaled to its own span and range.
+function sparkline(history) {
+  if (history.length < 2) return null;
+  const values = history.map((p) => p.ma);
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const span = hi - lo || 1;
+  const start = history[0].t;
+  const end = history[history.length - 1].t;
+  const duration = end - start || 1;
+  const width = 600;
+  const height = 48;
+  const points = history
+    .map((p) => {
+      const x = ((p.t - start) / duration) * width;
+      const y = height - 2 - ((p.ma - lo) / span) * (height - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return [
+    svg(
+      "svg",
+      { class: "spark", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none" },
+      svg("polyline", { points, "vector-effect": "non-scaling-stroke" }),
+    ),
+    h(
+      "p",
+      { class: "dim" },
+      `last ${Math.round(duration / 1000)} s: ${lo.toFixed(2)} to ${hi.toFixed(2)} mA`,
+    ),
+  ];
+}
+
+function drawSwd(name) {
+  const panel = swdPanel(name);
+  const data = panel.data;
+  const parts = [h("h4", {}, "esp32-swd")];
+  if (panel.error) parts.push(h("p", { class: "error" }, panel.error));
+  if (!data) {
+    panel.el.replaceChildren(...parts, empty("Reading…"));
+    return;
+  }
+  if (data.paused) parts.push(h("p", { class: "note", title: describeHolder(data.paused.holder) }, data.paused.text));
+  if (data.note) parts.push(h("p", { class: "dim" }, data.note));
+  for (const e of data.errors || []) parts.push(h("p", { class: "error" }, e));
+  if (data.warning) parts.push(h("p", { class: "note" }, `warning: ${data.warning}`));
+  const body = [];
+  const status = data.status;
+  if (status) {
+    const features = Object.entries(status.features)
+      .filter(([, on]) => on)
+      .map(([f]) => h("span", { class: "tag" }, f.replace(/_/g, " ")));
+    body.push(
+      h(
+        "p",
+        { class: "row" },
+        h("span", {}, `firmware ${status.firmware_version}`),
+        h("span", { class: "dim" }, `${status.port_count} port(s), ${status.interfaces} interface(s)`),
+        features,
+      ),
+    );
+    const switchable = !data.paused && data.polling !== null;
+    body.push(
+      table(
+        ["Port", "Interface", "Target", "Polling"],
+        data.ports.map((port) =>
+          h(
+            "tr",
+            {},
+            h("td", { class: "mono" }, port.port),
+            h("td", {}, port.interface === null ? dash() : port.interface),
+            h("td", {}, targetCell(port)),
+            h(
+              "td",
+              {},
+              port.polling === null
+                ? dash()
+                : h(
+                    "label",
+                    {},
+                    h("input", {
+                      type: "checkbox",
+                      checked: port.polling,
+                      disabled: !switchable,
+                      onchange: (event) => setSwdPolling(name, port.index, event.target.checked),
+                    }),
+                    port.polling ? " on" : " off",
+                  ),
+            ),
+          ),
+        ),
+      ),
+      h(
+        "p",
+        { class: "row" },
+        [true, false].map((on) =>
+          h(
+            "button",
+            { class: "small", disabled: !switchable, onclick: () => setSwdPolling(name, null, on) },
+            on ? "All on" : "All off",
+          ),
+        ),
+        h("span", { class: "dim" }, "Polling settings last until the probe reboots."),
+      ),
+    );
+  }
+  if (status || data.current) {
+    body.push(h("p", { class: "row" }, h("span", { class: "dim" }, "current"), currentText(data.current)));
+    body.push(sparkline(panel.history));
+  }
+  panel.el.className = data.paused ? "swd stale" : "swd";
+  panel.el.replaceChildren(...parts, ...body.flat().filter((c) => c));
 }
 
 // Polling
