@@ -64,7 +64,8 @@ CSW_DEVICE_EN = 0x40
 AP_CLASS_MEM = 0x8
 #: CPUID's address in the System Control Space.
 CPUID = 0xE000ED00
-#: The Cortex-M debug registers: halting control and status, core register selector and data.
+#: The Cortex-M debug registers and their bits below, as the Armv6-M and Armv7-M Architecture Reference Manuals give
+#: them: halting control and status, core register selector and data.
 DHCSR = 0xE000EDF0
 DCRSR = 0xE000EDF4
 DCRDR = 0xE000EDF8
