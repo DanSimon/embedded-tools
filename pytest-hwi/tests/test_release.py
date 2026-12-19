@@ -1,7 +1,8 @@
 """Release consistency: the packages share one version, and the references between them, install docs, changelog
-and license copies all name it, and the install docs install pytest-hwi from its folder (see docs/releasing.md). The
-crates' MSRV is the same in CI and CONTRIBUTING.md, CONTRIBUTING.md gives each CI check's command for the folder CI runs
-it in, and no package can be uploaded to a registry by mistake."""
+and license copies all name it, and the install docs install pytest-hwi from its folder; probectl's swdprobe extra
+names a release tag (see docs/releasing.md). The crates' MSRV is the same in CI and CONTRIBUTING.md, CONTRIBUTING.md
+gives each CI check's command for the folder CI runs it in, and no package can be uploaded to a registry by
+mistake."""
 
 import re
 import tomllib
@@ -92,6 +93,16 @@ def test_dependencies_are_direct_references_at_the_release_tag(package: str, nam
     assert isinstance(project, dict)
     found = [d for d in project["dependencies"] if re.match(rf"{name}\b(?!-)", d)]
     assert found == [f"{name} @ git+{REPO_URL}@v{_version()}#subdirectory={folder}"]
+
+
+def test_swdprobe_is_pinned_to_a_release_tag() -> None:
+    """probectl's esp32-swd extra takes swdprobe from esp32-swd at a release tag, on the Pythons swdprobe supports."""
+    project = _toml("probectl/pyproject.toml")["project"]
+    assert isinstance(project, dict)
+    extra = project["optional-dependencies"]["esp32-swd"]
+    assert len(extra) == 1
+    pattern = r"swdprobe @ git\+https://github\.com/DanSimon/esp32-swd@v\d+\.\d+\.\d+#subdirectory=tools ; python_version >= '3\.12'"
+    assert re.fullmatch(pattern, extra[0]), extra[0]
 
 
 def test_changelog_has_the_version() -> None:

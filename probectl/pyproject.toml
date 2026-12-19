@@ -30,6 +30,13 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+# The esp32-swd panel of `probectl serve`, through esp32-swd's host library, which needs Python 3.12. Pinned to a
+# release tag of esp32-swd, not of this repository: see docs/releasing.md.
+esp32-swd = [
+    "swdprobe @ git+https://github.com/DanSimon/esp32-swd@v0.4.0#subdirectory=tools ; python_version >= '3.12'",
+]
+
 [project.urls]
 Homepage = "https://github.com/DanSimon/embedded-tools/tree/master/probectl"
 Repository = "https://github.com/DanSimon/embedded-tools"

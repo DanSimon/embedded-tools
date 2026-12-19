@@ -332,6 +332,19 @@ class Inventory:
                 return probe
         raise NotFound(f"no probe {name} in the inventory")
 
+    def port(self, text: str) -> tuple[str, int]:
+        """Return the probe and port number `text` names: `PROBE.N`, or a bare `PROBE` that has one port.
+
+        Raises `NotFound` for an unknown probe, and `BenchError` for a bare name of a probe with several ports.
+        """
+        name, port = parse_port(text)
+        if port is None:
+            probe = self.probe(name)
+            if probe.ports != 1:
+                raise BenchError(f"probe {name} has {probe.ports} ports: name one, as {name}.0")
+            port = 0
+        return name, port
+
     def boards(self) -> list[Board]:
         """Every board, by name, with its placement."""
         tags = self._tags("board")

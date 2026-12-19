@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from conftest import SERIAL, World
-from probectl import Bench, ExistingBoard, Locks, NewBoard, ProbeRs, scan
-from probectl.scan import Found, chip_candidates, suggest_name
+from probectl import Bench, ExistingBoard, Locks, NewBoard, PortResult, ProbeRs, scan
+from probectl.scan import Found, board_candidates, chip_candidates, suggest_name
 
 SEL = "1209:0001-{}:" + SERIAL
 
@@ -622,3 +622,38 @@ def test_rp2040_isnt_the_recorded_nrf52(four_port: Bench, world: World) -> None:
     report = scan(four_port, ["swd4.0"])
     assert outcomes(report) == {"swd4.0": "identify"}
     assert report.ports[0].message.endswith("could be RP2040; dk52-a (nrf52833dk) is recorded here")
+
+
+def test_progress_sees_each_port_once(four_port: Bench, world: World) -> None:
+    """`progress` gets each port's result once, as it's done, held ports included."""
+    other = Locks()
+    other.acquire(["port/swd4.1"], {"pid": 99})
+    seen: list[PortResult] = []
+    report = scan(four_port, progress=seen.append)
+    other.release()
+    assert [(r.port, r.outcome) for r in seen] == [
+        ("swd4.0", "verified"),
+        ("swd4.1", "held"),
+        ("swd4.2", "empty"),
+        ("swd4.3", "empty"),
+    ]
+    assert [r.port for r in report.ports] == [r.port for r in seen]
+
+
+def test_board_candidates_are_what_identify_offers(g0: Bench, world: World) -> None:
+    """`board_candidates` gives a target's existing boards in the order identify offers them: the board recorded on
+    the port first, then the family read."""
+    scan(g0, ["swd4.3"])
+    g0.inventory.add_board("spare-g0", "STM32G031K8")
+    g0.inventory.add_board("other-line", "STM32G071RB", device_code=0x460)
+    g0.add_board("spare54", "nRF54L15", at=("swd4", 2))
+    world.stm32g0(SEL.format(2), [0x1, 0x2, 0x3])
+    offered: list[list[str]] = []
+
+    def identify(found: Found, candidates: list) -> None:  # type: ignore[type-arg]
+        offered.append([b.name for b in candidates])
+
+    scan(g0, ["swd4.2"], identify=identify)
+    found = scan(g0, ["swd4.2"]).ports[0].found
+    assert found is not None
+    assert [b.name for b in board_candidates(g0, found)] == offered[0] == ["spare54", "spare-g0"]

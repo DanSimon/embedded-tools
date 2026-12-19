@@ -36,14 +36,20 @@ What an install of pytest-hwi, edeploy or probectl gets for its dependencies in 
   direct references, so it gets them from the last release tag; asking pip for several packages at that commit fails
   as a conflict
 
+probectl's optional `esp32-swd` extra depends on `swdprobe`, the host library of the separate esp32-swd repository,
+at one of that repository's release tags. The tag is esp32-swd's own and doesn't move with this repository's
+releases; the extra's marker (`python_version >= '3.12'`) is swdprobe's minimum Python. To move it to a newer
+swdprobe, change the tag in `probectl/pyproject.toml` and run `uv lock`. Name a tag, never a branch or a commit, so
+an install of a probectl release always gets the same swdprobe.
+
 `examples/blinky` uses both crates by path, but its `Cargo.lock` records their version, and its README
 and `Cargo.toml` show the git dependency at the tag for projects elsewhere.
 
 `pytest-hwi/tests/test_release.py` checks that the six versions match (and the crates' in their cargo lock files),
-that the five references name `v<version>`, that the install docs name only that tag and install pytest-hwi from
-`subdirectory=pytest-hwi`, that the changelog's latest release section is the version's (once there is one), and
-that the license copies in `pytest-hwi/`, `probectl/`, `boardspec/`, `boardspec-macros/`, `boardspec-py/` and
-`edeploy/` match the ones at the root.
+that the five references name `v<version>` and the swdprobe reference names a release tag, that the install docs
+name only that tag and install pytest-hwi from `subdirectory=pytest-hwi`, that the changelog's latest release
+section is the version's (once there is one), and that the license copies in `pytest-hwi/`, `probectl/`,
+`boardspec/`, `boardspec-macros/`, `boardspec-py/` and `edeploy/` match the ones at the root.
 
 ## Procedure
 

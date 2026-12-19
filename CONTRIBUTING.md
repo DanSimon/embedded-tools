@@ -74,7 +74,7 @@ in `uv.lock`. They need `cargo install --locked cargo-audit` and network access.
 ```bash
 s=0; for lock in boardspec/Cargo.lock boardspec-macros/Cargo.lock boardspec-macros/tests/fixture/Cargo.lock examples/blinky/Cargo.lock; do cargo audit --file "$lock" || s=1; done; [ "$s" = 0 ]
 req=$(mktemp)
-uv export --quiet --frozen --all-groups --no-emit-workspace --output-file "$req"
+uv export --quiet --frozen --all-groups --no-emit-workspace --no-emit-package swdprobe --output-file "$req"
 uvx pip-audit==2.10.1 --strict --require-hashes --disable-pip -r "$req"
 ```
 
