@@ -7,8 +7,16 @@ import errno
 
 import pytest
 
-from fake_dap import LOCKED_NRF52_AP, RP2040_DPIDR, RP2040_TARGETID, FakeLink, model
-from probectl.chips import core_name, vendor_name
+from fake_dap import (
+    FIRMWARE_PC,
+    LOCKED_NRF52_AP,
+    RP2040_DPIDR,
+    RP2040_PARKED_PC,
+    RP2040_TARGETID,
+    FakeLink,
+    model,
+)
+from probectl.chips import MULTIDROP, core_name, vendor_name
 from probectl.dap import Dap, DapError, DapUnavailable, Locked, NoTarget, UsbLink, probe_target
 
 G030_UID = [0x00360070, 0x4E325006, 0x20373830]
@@ -91,6 +99,63 @@ def test_selected_dp_must_be_the_one_asked_for() -> None:
     with pytest.raises(DapError, match="selected a debug port with TARGETID 0x02002927"):
         Dap(link).attach()
     assert link.ctrl == 0 and link.rescue_resets == 0
+
+
+def test_rescue_reset_resets_the_chip_and_reselects_core_0() -> None:
+    """`rescue_reset` sends the Rescue DP one power-up request and withdraws it, which resets the chip into its
+    bootrom, then leaves core 0's debug port selected and powered up."""
+    d, link = attached(rp2040())
+    assert link.model is not None and link.model.chip is not None
+    assert d.rescue_reset(MULTIDROP[0]) == RP2040_DPIDR
+    assert link.rescue_resets == 1 and link.rescue_ctrl == 0
+    assert link.targetsels == [0x01002927, 0xF1002927, 0x01002927]
+    assert link.selected == 0 and link.ctrl == 0x50000000
+    assert link.model.chip.state == "bootrom"
+    d.halt(0.1)
+    assert d.read_core_register(15) == RP2040_PARKED_PC
+
+
+def test_select_refuses_the_rescue_dp() -> None:
+    """Only `rescue_reset` powers up the Rescue DP: `select` refuses to select it."""
+    d, link = attached(rp2040())
+    with pytest.raises(ValueError, match="rescue_reset"):
+        d.select(MULTIDROP[0], 0xF1002927)
+    assert link.rescue_resets == 0 and link.targetsels == [0x01002927]
+
+
+def test_select_reselects_core_0() -> None:
+    d, link = attached(rp2040())
+    assert d.select(MULTIDROP[0]) == RP2040_DPIDR
+    assert link.targetsels == [0x01002927, 0x01002927] and link.ctrl == 0x50000000
+
+
+def test_memory_writes_and_core_registers() -> None:
+    """Memory writes go through MEM-AP 0 in order; a halted core's registers read back what was written."""
+    d, link = attached(rp2040())
+    d.write_at([(0x20000000, 0x0000BE00), (0x20000004, 0x12345678)])
+    assert link.writes == [(0x20000000, 0x0000BE00), (0x20000004, 0x12345678)]
+    assert d.read_words(0x20000000, 2) == [0x0000BE00, 0x12345678]
+    d.halt(0.1)
+    assert d.read_core_register(15) == FIRMWARE_PC
+    d.write_core_register(13, 0x20001000)
+    assert d.read_core_register(13) == 0x20001000
+
+
+def test_a_core_that_never_halts() -> None:
+    """Running a core from an address with nothing to halt it: `wait_halted` gives up after its timeout."""
+    d, _ = attached(rp2040())
+    d.halt(0.1)
+    d.write_core_register(15, 0x20000100)
+    d.run()
+    with pytest.raises(DapError, match="didn't halt within 20 ms"):
+        d.wait_halted(0.02)
+
+
+def test_other_targets_take_no_writes() -> None:
+    """Only the RP2040's model takes memory writes: on any other, the fake fails the test."""
+    d, _ = attached(g030())
+    with pytest.raises(AssertionError, match="only writes to an RP2040"):
+        d.write_at([(0x20000000, 1)])
 
 
 def test_dpv2_target_attaches_without_targetsel() -> None:
