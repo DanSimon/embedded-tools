@@ -138,6 +138,12 @@ read on other chips. A locked target is never identified, since nothing tells it
 chip: its port is reported `locked`, and needs attention. Unlock it (erase-all) and scan again, or add it with
 `probectl board add` and `probectl place`. Scan never erases anything.
 
+Reading an RP2040 board's device ID reboots it (see [Chips scan identifies](#chips-scan-identifies)): its firmware
+starts again from a clean boot. Scan only reads free ports, so no lease holder is using the board, and every scan
+that reads one reboots it, `--dry-run` and the web page's scans included. The port's message ends "rebooted to read
+its flash ID". A reboot that may not have happened is a warning: the RP2040 may be held in its bootrom, and a power
+cycle, or the next scan, brings it back.
+
 A target can't be the recorded board when its DPIDR or device code differs from the one recorded, when probe-rs
 detects a chip of another family, or when its vendor rules the board's chip out (an STMicroelectronics chip where a
 Nordic board is recorded, say). Two boards with the same chip and no readable ID look alike to probectl, so swapping
@@ -169,15 +175,16 @@ name a board with its spec: `nrf54l15-3 (acme_sensor), device ID …`.
 The existing-board list leaves out boards whose recorded DPIDR or device code differs, and puts the recorded board,
 then boards of the family read, first. Without a terminal, scan lists what needs identifying (with "could be A, B,
 C" when it has candidates) and exits 1. Scan also offers to add probes on USB that aren't in the inventory.
-`--dry-run` changes nothing, and exits 1 if anything would change. If probe-rs can't list probes, scan says why and
+`--dry-run` changes nothing in the inventory (it still reboots the RP2040 boards it reads), and exits 1 if anything
+would change. If probe-rs can't list probes, scan says why and
 exits 1 without scanning. Warnings (a port read through probe-rs because it couldn't be opened directly, a failed
-`probe-rs chip list`) are printed, and are in the JSON's `warnings`.
+`probe-rs chip list`, an RP2040 that may be held in its bootrom) are printed, and are in the JSON's `warnings`.
 
 `--json` never asks: it reports the ports to identify, and the locked ones, in `needs_attention`, and the ports it
 couldn't read in `errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the
-inventory changed, or would), `spec` (the board's spec after the scan, or `null`) and `locked` (why the target's
-debug port looks locked, as the message says it, or `null`). One for a target scan read (identify, skipped, or
-locked) also has:
+inventory changed, or would), `spec` (the board's spec after the scan, or `null`), `locked` (why the target's
+debug port looks locked, as the message says it, or `null`) and `rebooted` (whether scan rebooted the board to read
+its device ID). One for a target scan read (identify, skipped, or locked) also has:
 
 - `read`: `dpidr`, `vendor`, `device_code`, `family`, `line`, `lines`, `flash_kb`, `package`, `pins`, `core`,
   `chip` (the chip probe-rs detected) and `device_id`. Anything not read is `null`
@@ -192,21 +199,25 @@ that are missing when it verifies one.
 
 ### Chips scan identifies
 
-| Family                                   | Recognized by                                   | Device ID                  | Also read                       |
-|------------------------------------------|-------------------------------------------------|----------------------------|---------------------------------|
-| nRF52833, nRF52840, nRF54L15             | Nordic device code 0x00D, 0x008, 0x01C          | FICR `DEVICEID`            |                                 |
-| Other nRF51, nRF52, nRF53, nRF54L, nRF91 | probe-rs's detected chip, or Nordic's ROM table | FICR `DEVICEID`            |                                 |
-| STM32G0                                  | ST device code 0x466, 0x456, 0x460, 0x467       | 96-bit UID at `0x1FFF7590` | flash size, package (pin count) |
-| RP2040                                   | TARGETID 0x01002927 (part number 0x1002)        | none                       |                                 |
+| Family                                   | Recognized by                                   | Device ID                            | Also read                       |
+|------------------------------------------|-------------------------------------------------|--------------------------------------|---------------------------------|
+| nRF52833, nRF52840, nRF54L15             | Nordic device code 0x00D, 0x008, 0x01C          | FICR `DEVICEID`                      |                                 |
+| Other nRF51, nRF52, nRF53, nRF54L, nRF91 | probe-rs's detected chip, or Nordic's ROM table | FICR `DEVICEID`                      |                                 |
+| STM32G0                                  | ST device code 0x466, 0x456, 0x460, 0x467       | 96-bit UID at `0x1FFF7590`           | flash size, package (pin count) |
+| RP2040                                   | TARGETID 0x01002927 (part number 0x1002)        | QSPI flash unique ID (board reboots) |                                 |
 
 A Nordic chip whose device code isn't in the table has its ID read as each Nordic family in turn. A chip whose
 vendor scan can't tell (no vendor ROM table, and probe-rs doesn't detect it) has no ID read at all: another
 vendor's chip can have RAM where a Nordic chip has its device ID.
 
 A chip with only Arm's ROM table, such as the RP2040's Cortex-M0+, is known by its debug port's TARGETID instead: the
-designer as the vendor, the part number as the device code. The RP2040 has no unique ID (a board's is in its QSPI
-flash, which can't be read without halting the core), so a board recorded on its port is kept unverified, and two
-RP2040 boards look alike to scan.
+designer as the vendor, the part number as the device code. The RP2040 has no unique ID of its own, so a board's is
+its QSPI flash chip's 64-bit unique ID (the flash's `0x4B` command; what pico-sdk's `pico_unique_board_id` returns),
+read only on CMSIS-DAP probes. The flash can't take the command while the chip runs from it, so scan resets the chip
+through its Rescue DP, which parks it in its bootrom, calls the bootrom's `connect_internal_flash` and
+`flash_exit_xip` through the debugger, reads the ID twice (it counts only if both reads agree), and reboots the chip
+through its watchdog. A flash without the command reads as "device ID unreadable". A board recorded without a device
+ID goes to identify on the first scan that reads one, which offers it first.
 
 Device IDs are stored as lowercase hex words in address order. Any other chip is reported by vendor, with its
 device code when it has one ("unknown STMicroelectronics chip, device code 0x413"), so it's clear what to add.
@@ -216,7 +227,7 @@ flash-size code and pin-count letter match what was read. On an STM32G030C8 that
 
 To add a family, add a `Family` to `FAMILIES` in `probectl/src/probectl/chips.py`: its vendor, probe-rs chip-name
 prefixes, device codes and the chip-name prefixes each covers (`lines`), the unique ID's address and length (`None`
-for a chip without one), and, if the chip has them, the flash-size and package words and a package-code-to-pin-letter
+for a chip without one, or whose ID a routine reads: `uid_read`), and, if the chip has them, the flash-size and package words and a package-code-to-pin-letter
 map. A vendor whose chip names encode flash and pins needs a name decoder (`name_parts`; ST's is there). A multidrop
 chip also needs a `Multidrop` entry in `MULTIDROP`. Measure the addresses on a real board: they move between series.
 
@@ -225,7 +236,9 @@ chip also needs a `Multidrop` entry in `MULTIDROP`. Measure the addresses on a r
 probectl reads the chip itself on CMSIS-DAP v2 probes: it opens the port's USB interface (the number in its probe-rs
 selector) and speaks CMSIS-DAP over SWD, in one attach per port. It reads the DPIDR, walks the ROM tables from AP 0
 for the vendor and device code, reads CPUID for the core, and reads the family's unique ID, flash size and package
-words, then powers the debug domain back down and disconnects, as probe-rs does. Before any memory read it checks
+words, then powers the debug domain back down and disconnects, as probe-rs does. It writes to a target only on an
+RP2040, and only to read its flash ID: memory writes, halting and running core 0, its core registers, and the
+Rescue DP's reset. Before any memory read it checks
 that AP 0 is a MEM-AP with access to the system; if it isn't, the chip is taken as locked, and only Nordic's CTRL-AP
 (AP 2 on an nRF54L: its APPROTECT status and part number) is read. Only ADIv5 targets on AP 0 are read this way. A
 port that can't be opened, or a probe that fails before the target is asked, falls back to probe-rs with a warning.
@@ -235,7 +248,8 @@ Without one, an attach reaches whichever debug port the last host left the bus o
 in `MULTIDROP` in `probectl/src/probectl/chips.py` (the RP2040): when the debug port that answers reads one of their
 TARGETIDs, or nothing answers at all, it wakes the bus from dormant, selects the chip's debug port (core 0's, on an
 RP2040) and checks its TARGETID and DLPIDR before powering it up. The one that answered isn't powered up first: on
-an RP2040 it can be the Rescue DP, where a power-up request resets the chip. Other multidrop or dormant targets (the
+an RP2040 it can be the Rescue DP, where a power-up request resets the chip, which only the flash ID read does on
+purpose. Other multidrop or dormant targets (the
 RP2350, say) aren't supported yet, and neither is multidrop through probe-rs, for probes probectl doesn't read
 directly.
 
@@ -301,7 +315,7 @@ From the page you can:
 - **Identify** each port the scan left to identify, with a form like `probectl scan -i`'s questions: a new board
   (chip, name, description, spec, tags) or one of the existing boards the target could be. Recording it scans that
   port again, and refuses if the target there isn't the one the scan read (its device ID, or for a chip without
-  one, its DPIDR and device code): scan again then. Identifying is refused while a scan runs.
+  one, its DPIDR and device code): scan again then. An RP2040 is rebooted again by that scan. Identifying is refused while a scan runs.
 - **Add a board** by hand, as `probectl board add`, placing it on a port or not, and **add a probe** found on USB,
   as `probectl probe add`.
 
@@ -420,7 +434,7 @@ with bench.lease(["rig/nrf54l15", MatchTarget("nrf54l15_dk")], holder) as lease:
   (with its `spec` and `tags`), an `ExistingBoard` or `None`. `progress=callback` gets each port's `PortResult` as
   soon as the port is done, held ports included
 - `bench.read_device_id(selector, chip)`: read a placed chip's device ID (as `BenchRig.verify` does), `None` when
-  it can't be read
+  it can't be read. Only IDs read at an address, which leave the chip undisturbed: an RP2040's gives `None`
 - `pick.to_dict()` / `bench.pick_from(data)`: carry a lease's pick to another process, which uses the hardware
   under the first one's lease (`Lease(Locks(), picks)` holds no lock). `pick.locks` names the port locks it covers
 - `bench.inventory.set_board(name, ...)` and `set_probe(name, ...)`: change only the fields given. A field's default

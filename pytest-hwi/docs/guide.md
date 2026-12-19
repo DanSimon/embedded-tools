@@ -170,7 +170,8 @@ nrf54l15 = Board("nrf54l15", tags=["acme_nrf54l15"])  # any free board tagged ac
 - `verify()` reads the board's device ID, if the inventory has one recorded (the chips probectl reads IDs from are
   listed in the [probectl README](../../probectl/README.md#chips-scan-identifies)). A different board fails the rig
   (`WrongBoard`: `swd4.2 has dk54l15-c, not dk54l15-b; run probectl scan`). An ID that can't be read (APPROTECT,
-  say) is a `BenchWarning`, and the test goes ahead. Probe rigs aren't checked
+  say) is a `BenchWarning`, and the test goes ahead. Probe rigs aren't checked, and neither are RP2040 boards, without
+  a warning: reading their ID reboots the board, so only `probectl scan` checks them
 - `rig.spec` is the leased board's spec, for any board rig whose board has one (see [Needs rigs](#needs-rigs))
 - The session's lease records the repo and worktree and a purpose naming the rigs, which `probectl status` shows
 - Subclasses still implement `detect` and `open`, and can override `setup` and `close`. An override of
