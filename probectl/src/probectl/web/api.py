@@ -228,3 +228,20 @@ def get_chips(app: App, req: Request) -> dict[str, Any]:
     prefix = req.query.get("prefix", "").strip().lower()
     names = [n for n in app.chip_names() if n.lower().startswith(prefix)]
     return {"chips": names[:MAX_CHIPS], "more": max(0, len(names) - MAX_CHIPS)}
+
+
+@route("GET", "/api/probes/{name}/esp32-swd")
+def get_esp32swd(app: App, req: Request) -> dict[str, Any]:
+    """Return the esp32-swd panel of probe `name`: its status, ports, routes, polling and current."""
+    with app.bench() as bench:
+        return app.esp32swd.panel(bench, bench.inventory.probe(req.params["name"]))
+
+
+@route("POST", "/api/probes/{name}/esp32-swd/polling")
+def post_esp32swd_polling(app: App, req: Request) -> dict[str, Any]:
+    """Turn polling `on` or off on `port` (a port number), or on every port without one."""
+    port = req.field("port", int, default=None, optional=True)
+    on = req.field("on", bool)
+    with app.bench() as bench:
+        probe = bench.inventory.probe(req.params["name"])
+        return {"polling": app.esp32swd.set_polling(bench, probe, port, on)}

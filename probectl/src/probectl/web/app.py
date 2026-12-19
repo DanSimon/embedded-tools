@@ -1,5 +1,5 @@
 """What the server's requests share: where the inventory and specs are, the cached `probe-rs list` and chip names,
-and the scans."""
+the scans, and the esp32-swd panels' last readings."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from probectl.bench import Bench
 from probectl.inventory import Inventory
 from probectl.probe_rs import ListedProbe, ProbeRs, ProbeRsError
 from probectl.specs import SpecDir
+from probectl.web.esp32swd import Esp32Swd
 from probectl.web.scans import Scans
 
 #: How long one `probe-rs list` result serves every request: it enumerates USB, the slow part of a refresh.
@@ -67,6 +68,7 @@ class App:
         self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts)
         self.probe_rs = CachedProbeRs()
         self.scans = Scans()
+        self.esp32swd = Esp32Swd()
         self._chips_lock = threading.Lock()
         self._chips: list[str] | None = None
 

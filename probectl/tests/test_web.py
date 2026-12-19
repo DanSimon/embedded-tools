@@ -1,9 +1,13 @@
-"""Tests for `probectl serve`: its JSON API against the CLI's `--json`, the request checks, and the page's files."""
+"""Tests for `probectl serve`: its JSON API against the CLI's `--json`, the request checks, the esp32-swd panel over
+a fake `swdprobe`, and the page's files."""
 
 from __future__ import annotations
 
 import http.client
+import importlib.util
+import inspect
 import json
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -14,6 +18,7 @@ import pytest
 
 import probectl.web.scans
 from conftest import SERIAL, Cli, World
+from fake_swdprobe import ERRORS, USED_FIELDS, USED_METHODS, FakeProbe, FakeSwdProbe, MonitorState, TargetState, install
 from probectl import Bench, Locks, PortResult, ScanReport, scan
 from probectl.web import App, make_server
 from probectl.web.server import Server, host_name, is_loopback
@@ -475,3 +480,193 @@ def test_add_probe(server: Client, four_port: Bench) -> None:
     ]:
         status, data = server.post("/api/probes", body)
         assert (status, error in data["error"]) == (400, True), data
+
+
+# esp32-swd panels
+
+PANEL = "/api/probes/swd4/esp32-swd"
+POLLING = "/api/probes/swd4/esp32-swd/polling"
+
+
+def four_interfaces(**kw: Any) -> FakeProbe:
+    """An esp32-swd with an interface per port, an nRF52 on port 0 and nothing found on the others."""
+    return FakeProbe(SERIAL, targets={0: (TargetState.PRESENT, 0x2BA01477), 3: (TargetState.UNKNOWN, None)}, **kw)
+
+
+def test_panel(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The panel shows the probe's firmware, features, each port's target and polling, its routes and current."""
+    install(monkeypatch, four_interfaces(polled=[True, True, False, True]))
+    status, data = server.get(PANEL)
+    assert status == 200, data
+    assert (data["available"], data["found"], data["paused"], data["warning"], data["errors"]) == (
+        True,
+        True,
+        None,
+        None,
+        [],
+    )
+    assert data["status"]["firmware_version"] == "0.4.0"
+    assert data["status"]["features"]["current_monitor"] is True
+    assert data["status"]["routes"] == [0, 1, 2, 3]
+    assert [(p["port"], p["interface"], p["target"], p["dpidr"], p["polling"]) for p in data["ports"]] == [
+        ("swd4.0", 0, "present", 0x2BA01477, True),
+        ("swd4.1", 1, "absent", None, True),
+        ("swd4.2", 2, "absent", None, False),
+        ("swd4.3", 3, "unknown", None, True),
+    ]
+    assert data["current"] == {
+        "state": "ok",
+        "sample": 7,
+        "age_ms": 120,
+        "current_ma": 12.5,
+        "bus_voltage_mv": 3300.0,
+        "power_mw": pytest.approx(41.25),
+    }
+
+
+def test_panel_reads_status_at_most_every_few_seconds(
+    server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Within the status's lifetime, a second request reads only the current."""
+    probe = four_interfaces()
+    install(monkeypatch, probe)
+    server.get(PANEL)
+    calls = len(probe.calls)
+    assert server.get(PANEL)[0] == 200
+    assert probe.calls[calls:] == [("current", None)]
+
+
+def test_panel_routes_and_unrouted_ports(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a probe whose interfaces have moved, ports no interface is on read as not routed, unasked, and the panel
+    warns which leases reach another port."""
+    probe = FakeProbe(SERIAL, routes=(3, 1), targets={3: (TargetState.PRESENT, 0x1)})
+    install(monkeypatch, probe)
+    data = server.get(PANEL)[1]
+    assert [(p["interface"], p["target"]) for p in data["ports"]] == [
+        (None, "not routed"),
+        (1, "absent"),
+        (None, "not routed"),
+        (0, "present"),
+    ]
+    assert data["warning"] == "probectl reaches port N through interface N: leases of swd4.0 reach port 3"
+    assert {port for name, port in probe.calls if name == "status"} <= {None, 1, 3}
+
+
+def test_panel_ports_in_use(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A port whose interface another client holds reads as in use; with every interface held, so does the probe."""
+    probe = four_interfaces(busy={2})
+    install(monkeypatch, probe)
+    assert [p["target"] for p in server.get(PANEL)[1]["ports"]] == ["present", "absent", "in use", "unknown"]
+    probe.busy_all = True
+    data = server.get("/api/probes/swd4/esp32-swd")[1]
+    assert data["current"] == {"state": "in use"}
+
+
+def test_panel_busy_probe(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    install(monkeypatch, four_interfaces(busy_all=True))
+    data = server.get(PANEL)[1]
+    assert data["found"] is True and data["status"] is None and data["note"].startswith("in use")
+
+
+def test_panel_pauses_while_leased(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While probectl shows a port of the probe leased, the panel reads nothing and shows its last reading, paused
+    with the holder; polling can't be switched."""
+    fake = install(monkeypatch, four_interfaces())
+    first = server.get(PANEL)[1]
+    reads = fake.reads()
+    other = Locks()
+    holder = {"pid": 9, "repo": "/src/acme", "purpose": "test"}
+    other.acquire(["port/swd4.2"], holder)
+    try:
+        status, data = server.get(PANEL)
+        refused, error = server.post(POLLING, {"port": 0, "on": False})
+    finally:
+        other.release()
+    assert fake.reads() == reads
+    assert status == 200
+    assert data["paused"] == {"port": "swd4.2", "holder": holder, "text": "paused while swd4.2 is leased by acme"}
+    assert (data["ports"], data["current"]) == (first["ports"], first["current"])
+    assert refused == 409 and error["holder"] == holder and "swd4.2 is leased" in error["error"]
+
+
+def test_panel_never_reads_a_leased_probe(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = install(monkeypatch, four_interfaces())
+    other = Locks()
+    other.acquire(["port/swd4.0"], {"pid": 9})
+    try:
+        data = server.get(PANEL)[1]
+    finally:
+        other.release()
+    assert fake.reads() == 0
+    assert data["paused"]["text"] == "paused while swd4.0 is leased"
+
+
+def test_panel_without_swdprobe(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "swdprobe", None)
+    status, data = server.get(PANEL)
+    assert status == 200
+    assert data["available"] is False and "probectl[esp32-swd]" in data["note"]
+    assert server.post(POLLING, {"on": True})[0] == 400
+
+
+def test_panel_probe_not_found(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A probe that isn't an esp32-swd on USB (another serial, or another VID:PID) says so, and unknown probes are
+    404."""
+    install(monkeypatch, FakeProbe("OTHER"))
+    data = server.get(PANEL)[1]
+    assert data["found"] is False and data["note"] == f"no esp32-swd with serial {SERIAL} is on USB"
+    four_port.inventory.add_probe("jlink", "1366:0105:123", ports=1)
+    data = server.get("/api/probes/jlink/esp32-swd")[1]
+    assert data["found"] is False and "isn't 1209:0001" in data["note"]
+    assert server.get("/api/probes/nope/esp32-swd")[0] == 404
+
+
+def test_panel_errors(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Old firmware without polling, and a current monitor without a reading, show in the panel."""
+    install(monkeypatch, four_interfaces(polling_supported=False, monitor=MonitorState.ABSENT))
+    data = server.get(PANEL)[1]
+    assert data["polling"] is None and "update the firmware" in data["errors"][0]
+    assert data["current"] == {"state": "absent"}
+
+
+def test_panel_without_a_monitor(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A build without a current monitor isn't asked for a reading."""
+    probe = FakeProbe(SERIAL, current_ma=None)
+    install(monkeypatch, probe)
+    assert server.get(PANEL)[1]["current"] == {"state": "none"}
+    assert ("current", None) not in probe.calls
+
+
+def test_polling_switch(server: Client, four_port: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The switch calls `set_polling` with the port, or for every port, and the panel shows the result at once."""
+    probe = four_interfaces()
+    install(monkeypatch, probe)
+    server.get(PANEL)
+    status, data = server.post(POLLING, {"port": 2, "on": False})
+    assert (status, data) == (200, {"polling": [True, True, False, True]})
+    assert server.post(POLLING, {"on": False})[1] == {"polling": [False] * 4}
+    assert [c for c in probe.calls if c[0] == "set_polling"] == [
+        ("set_polling", (False, 2)),
+        ("set_polling", (False, None)),
+    ]
+    assert [p["polling"] for p in server.get(PANEL)[1]["ports"]] == [False] * 4
+    assert server.post(POLLING, {"port": 9, "on": True})[0] == 400
+    assert server.post(POLLING, {"port": "2", "on": True})[0] == 400
+
+
+@pytest.mark.skipif(importlib.util.find_spec("swdprobe") is None, reason="needs probectl[esp32-swd]")
+def test_fake_swdprobe_matches_the_real_one() -> None:
+    """The fake has the names, fields and parameters of the real library that the panel uses."""
+    import swdprobe
+
+    for name in [*ERRORS, "TargetState", "MonitorState", "list_probes"]:
+        assert hasattr(swdprobe, name), name
+    for cls, fields in USED_FIELDS.items():
+        real = set(getattr(swdprobe, cls).__dataclass_fields__)
+        assert set(fields) <= real, (cls, set(fields) - real)
+    for method, params in USED_METHODS.items():
+        assert list(inspect.signature(getattr(swdprobe.Probe, method)).parameters)[1:][: len(params)] == params
+    assert {m.name for m in swdprobe.TargetState} == {m.name for m in TargetState}
+    assert {m.name for m in swdprobe.MonitorState} == {m.name for m in MonitorState}
+    assert issubclass(swdprobe.NotRouted, swdprobe.InvalidPort)
+    assert isinstance(FakeSwdProbe([]), type(swdprobe))
