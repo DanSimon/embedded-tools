@@ -9,10 +9,16 @@ else), or another vendor's Cortex-M3 (`"family": "other"`, LPC17xx-like: only Ar
 nRF52's AP 0 is disabled and acknowledges every read with `0x23000000`, an nRF54L's clears CSW.DeviceEn and every
 memory read faults, an ST chip's UID reads fault. An nRF54L also has Nordic's CTRL-AP (AP 2), locked or not, with its
 APPROTECT status and part number. An RP2040 (`"family": "RP2040"`) is a multidrop target: a line reset alone reaches its
-Rescue DP (as when it was selected last), which has no APs and counts each power-up request as a reset; after the
-dormant wake-up, a line reset and a TARGETSEL for core 0, core 0's DP answers, with Arm's Cortex-M0+ ROM table.
-Every open is logged to `$FAKE_PROBE_RS_LOG` as `dap <selector>`; `$FAKE_DAP_CONNECT_FAILS` makes every probe refuse
-DAP_Connect, and an `"inaccessible"` probe can't be opened, as `UsbLink` says it.
+Rescue DP (as when it was selected last), which has no APs and resets the chip on a power-up request; after the
+dormant wake-up, a line reset and a TARGETSEL for core 0 or the Rescue DP, that DP answers. Core 0's has Arm's
+Cortex-M0+ ROM table, and `Rp2040` models what reading its QSPI flash's unique ID (`device_id`, as two words) uses:
+`later_ids` are what later reads of it give, `hang` a bootrom routine that never returns, and `"watchdog": false` a
+watchdog that doesn't reboot the chip.
+
+Only an RP2040 takes memory writes: one to any other target fails the test. Every open is logged to
+`$FAKE_PROBE_RS_LOG` as `dap <selector>`, and an RP2040's resets as `rp2040 rescue-reset` and `rp2040 reboot`.
+`$FAKE_DAP_CONNECT_FAILS` makes every probe refuse DAP_Connect, and an `"inaccessible"` probe can't be opened, as
+`UsbLink` says it.
 """
 
 from __future__ import annotations
@@ -42,6 +48,170 @@ TO_DORMANT = format(0x33BBBBBA, "031b")[::-1]
 #: A TARGETSEL write's request header (0x99), as sent.
 TARGETSEL_REQUEST = format(0x99, "08b")[::-1]
 WAKE_TO_SWD = format(0x19BC0EA2_E3DDAFE9_86852D95_6209F392, "0128b")[::-1] + "0000" + format(0x1A, "08b")[::-1]
+
+
+#: The RP2040 bootrom's `connect_internal_flash` and `flash_exit_xip`, and its function table, as measured on a Pico.
+RP2040_IF = 0x2491
+RP2040_EX = 0x23E5
+RP2040_TABLE = 0x7A
+#: Where the parked bootrom has core 0 after a rescue reset, as measured.
+RP2040_PARKED_PC = 0x30
+#: Where the fake firmware runs.
+FIRMWARE_PC = 0x10000440
+
+
+def _tag(code: str) -> int:
+    return ord(code[1]) << 8 | ord(code[0])
+
+
+class Rp2040:
+    """The parts of an RP2040 that reading its flash's unique ID uses: core 0's halting debug and registers, the
+    bootrom's function table and its two flash routines, the flash interface (SSI) and chip select, the watchdog
+    reboot, and a flash answering `0x4B` with its ID.
+
+    `flash_ids` are what successive `0x4B` commands read (the last one repeats); empty, the flash doesn't know `0x4B`
+    and answers `FF`. `hang` names a routine (`IF`, `EX`) that never returns, and with `watchdog` False, the watchdog's
+    trigger does nothing.
+    """
+
+    def __init__(
+        self,
+        memory: dict[int, int],
+        flash_ids: list[bytes],
+        log: Callable[[str], None],
+        *,
+        hang: str | None = None,
+        watchdog: bool = True,
+    ) -> None:
+        self.memory = memory
+        self.flash_ids = flash_ids
+        self.hang = hang
+        self.watchdog = watchdog
+        self.log = log
+        #: "firmware", "bootrom" (parked after a rescue reset), or "stuck" (running, but nowhere useful).
+        self.state = "firmware"
+        self.halted = False
+        self.debugen = False
+        self.reset_st = False
+        self.regs: dict[int, int] = {15: FIRMWARE_PC}
+        self.dcrdr = 0
+        self.connected = self.xip_exited = False
+        #: Chip select's output override: 0 normal, 2 low, 3 high.
+        self.cs = 0
+        self.command: list[int] = []
+        self.commands = 0
+        self.rx: list[int] = []
+        self.scratch4 = 0x12345678
+        self.wdsel = 0
+        #: DHCSR's C_DEBUGEN when the watchdog last rebooted the chip.
+        self.debugen_at_reboot: bool | None = None
+        for i, (code, address) in enumerate([("P3", 0x2309), ("IF", RP2040_IF), ("EX", RP2040_EX), ("R3", 0x2351)]):
+            self._half(RP2040_TABLE + 4 * i, _tag(code))
+            self._half(RP2040_TABLE + 4 * i + 2, address)
+        self._half(RP2040_TABLE + 16, 0)
+        self.memory[0x10] = 0x0301754D
+        self.memory[0x14] = 0x00C4 << 16 | RP2040_TABLE
+
+    def _half(self, address: int, value: int) -> None:
+        word = self.memory.get(address & ~3, 0)
+        shift = 16 if address & 2 else 0
+        self.memory[address & ~3] = word & ~(0xFFFF << shift) | value << shift
+
+    def _reset(self, state: str) -> None:
+        self.state, self.halted, self.debugen, self.reset_st = state, False, False, True
+        self.regs = {15: RP2040_PARKED_PC if state == "bootrom" else FIRMWARE_PC}
+        self.connected = self.xip_exited = False
+        self.cs, self.command, self.rx = 0, [], []
+
+    def rescue_reset(self) -> None:
+        """The Rescue DP's reset: the bootrom parks the cores."""
+        self.log("rp2040 rescue-reset")
+        self._reset("bootrom")
+
+    def read(self, address: int) -> int | None:
+        if address == 0xE000EDF0:
+            value = 1 << 16 | (1 << 17 if self.halted else 0) | (1 << 25 if self.reset_st else 0) | int(self.debugen)
+            self.reset_st = False
+            return value
+        if address == 0xE000EDF8:
+            return self.dcrdr
+        if address == 0x18000024:
+            return len(self.rx)
+        if address == 0x18000060:
+            return self.rx.pop(0) if self.rx else 0
+        return None
+
+    def write(self, address: int, value: int) -> int:
+        """Write a word; returns the transfer's ACK."""
+        if address == 0xE000EDF0:
+            if value >> 16 == 0xA05F:
+                self.debugen = bool(value & 1)
+                if self.debugen and value & 2:
+                    self.halted = True
+                elif self.halted:
+                    self.halted = False
+                    self._run()
+        elif address == 0xE000EDF4:
+            if self.halted:
+                n = value & 0x1F
+                if value & 1 << 16:
+                    self.regs[n] = self.dcrdr
+                else:
+                    self.dcrdr = self.regs.get(n, 0)
+        elif address == 0xE000EDF8:
+            self.dcrdr = value
+        elif address == 0x4001800C:  # GPIO_QSPI_SS_CTRL
+            self.cs = value >> 8 & 3
+            if self.cs != 2:
+                self.command = []
+        elif address == 0x18000060:  # the SSI's data register
+            if self.xip_exited:
+                self.rx.append(self._flash(value & 0xFF))
+        elif address == 0x4005801C:
+            self.scratch4 = value
+        elif address == 0x40010008:
+            self.wdsel = value
+        elif address == 0x40058000:
+            if value & 1 << 31 and self.watchdog:
+                self.log("rp2040 reboot")
+                self.debugen_at_reboot = self.debugen
+                full = self.scratch4 == 0 and self.wdsel == 0x1FFFC
+                self._reset("firmware" if full else "stuck")
+                return 7  # the chip resets under the write, which isn't acknowledged
+        elif 0x20000000 <= address < 0x20042000:
+            self.memory[address] = value
+        else:
+            raise AssertionError(f"write to {address:#010x}")
+        return 1
+
+    def _flash(self, byte: int) -> int:
+        if self.cs != 2:
+            return 0xFF
+        self.command.append(byte)
+        if self.command[0] != 0x4B or not self.flash_ids:
+            return 0xFF
+        if len(self.command) == 1:
+            self.commands += 1
+        position = len(self.command) - 6
+        flash_id = self.flash_ids[min(self.commands, len(self.flash_ids)) - 1]
+        return flash_id[position] if 0 <= position < len(flash_id) else 0xFF
+
+    def _run(self) -> None:
+        if not self.debugen:
+            self.state = "stuck"
+            return
+        pc = self.regs.get(15, 0)
+        routine = {RP2040_IF & ~1: "IF", RP2040_EX & ~1: "EX"}.get(pc)
+        if routine is None or routine == self.hang:
+            return  # runs on, and never halts
+        if routine == "IF":
+            self.connected = True
+        else:
+            self.xip_exited = self.connected
+        lr = self.regs.get(14, 0) & ~1
+        if self.memory.get(lr & ~3, 0) >> (16 if lr & 2 else 0) & 0xFFFF == 0xBE00:
+            self.regs[15] = lr
+            self.halted = True
 
 
 #: What every AP 0 read returns on a locked nRF52 (measured on an nRF52833).
@@ -77,6 +247,8 @@ class Model:
         #: that select a DP (instance 0, this one, or 0xF, `rescue`).
         self.rescue: Model | None = None
         self.multidrop_id: int | None = None
+        #: An RP2040's chip, which takes memory writes; no other model does.
+        self.chip: Rp2040 | None = None
         if cpuid is not None:
             self.memory[0xE000ED00] = cpuid
 
@@ -105,6 +277,8 @@ class Model:
         """The word at `address`, or None for a fault."""
         if any(a <= address < b for a, b in self.locked):
             return None
+        if self.chip is not None and (value := self.chip.read(address)) is not None:
+            return value
         if address in self.memory:
             return self.memory[address]
         if address & ~0xFFF in self.pages:
@@ -112,8 +286,8 @@ class Model:
         return None
 
 
-def model(target: dict[str, Any]) -> Model:
-    """Build the model for a world target."""
+def model(target: dict[str, Any], log: Callable[[str], None] = lambda line: None) -> Model:
+    """Build the model for a world target. `log` gets an RP2040's resets."""
     family = target["family"]
     uid = target.get("device_id")
     if family in FICR:
@@ -143,6 +317,9 @@ def model(target: dict[str, Any]) -> Model:
         m.targetid, m.dlpidr, m.multidrop_id = RP2040_TARGETID, 0x00000001, RP2040_TARGETID
         m.rescue = Model(RESCUE_DPIDR, 0, 0, None)
         m.rescue.targetid, m.rescue.dlpidr = RP2040_TARGETID, 0xF0000001
+        reads = [uid, *target.get("later_ids", [])] if uid is not None else []
+        flash_ids = [b"".join(w.to_bytes(4, "big") for w in words) for words in reads]
+        m.chip = Rp2040(m.memory, flash_ids, log, hang=target.get("hang"), watchdog=target.get("watchdog", True))
         return m
     if family == "other":  # Arm's own ROM table and a Cortex-M3, with SRAM from 0x10000000
         m = Model(target.get("dpidr", 0x4BA00477), 0x24770011, 0xE00FF003, 0x412FC230)
@@ -191,6 +368,10 @@ class FakeLink:
         self.targetsels: list[int] = []
         #: How many power-up requests reached the Rescue DP (each resets the chip).
         self.rescue_resets = 0
+        #: The Rescue DP's CTRL/STAT.
+        self.rescue_ctrl = 0
+        #: Every memory write through AP 0, as `(address, value)`.
+        self.writes: list[tuple[int, int]] = []
         self._wire = ""
         self._ones = 0
 
@@ -285,8 +466,9 @@ class FakeLink:
                 if reg == 0x0:
                     return 1, m.dpidr
                 if ctrl_stat:
-                    acks = 0xA0000000 if self.ctrl & 0x50000000 == 0x50000000 else 0
-                    return 1, self.ctrl | acks | (0x20 if self.sticky else 0)
+                    ctrl = self.rescue_ctrl if self.model is not None and m is self.model.rescue else self.ctrl
+                    acks = 0xA0000000 if ctrl & 0x50000000 == 0x50000000 else 0
+                    return 1, ctrl | acks | (0x20 if self.sticky else 0)
                 if reg == 0x4 and bank == 2:
                     return 1, m.targetid or 0
                 if reg == 0x4 and bank == 3:
@@ -296,8 +478,11 @@ class FakeLink:
                 if value & 0x1E:
                     self.sticky = False
             elif ctrl_stat and self.model is not None and m is self.model.rescue:
-                if value & 0x10000000:  # CDBGPWRUPREQ
+                if value & 0x10000000 and not self.rescue_ctrl & 0x10000000:  # CDBGPWRUPREQ
                     self.rescue_resets += 1
+                    if self.model.chip is not None:
+                        self.model.chip.rescue_reset()
+                self.rescue_ctrl = value
             elif ctrl_stat:
                 self.ctrl = value
             elif reg == 0x8:
@@ -313,8 +498,13 @@ class FakeLink:
                 self.csw = value
             elif reg == 0x04:
                 self.tar = value
+            elif reg == 0x0C:
+                self.writes.append((self.tar, value))
+                if m.chip is None:
+                    raise AssertionError(f"memory write to {self.tar:#010x}: probectl only writes to an RP2040")
+                return m.chip.write(self.tar, value), None
             else:
-                raise AssertionError(f"write to AP register {reg:#x}: probectl only reads")
+                raise AssertionError(f"write to AP register {reg:#x}")
             return 1, None
         if m.disabled_ap is not None:
             return 1, m.disabled_ap
@@ -359,8 +549,14 @@ def opener(world_path: str, log_path: str) -> Callable[[str], Link]:
         if os.environ.get("FAKE_DAP_UNAVAILABLE"):
             raise DapUnavailable(os.environ["FAKE_DAP_UNAVAILABLE"])
         target = world["targets"].get(selector)
+
+        def log_line(line: str) -> None:
+            with open(log_path, "a") as log:
+                log.write(f"{line} {selector}\n")
+
         return FakeLink(
-            model(target) if target is not None else None, connect_fails=bool(os.environ.get("FAKE_DAP_CONNECT_FAILS"))
+            model(target, log_line) if target is not None else None,
+            connect_fails=bool(os.environ.get("FAKE_DAP_CONNECT_FAILS")),
         )
 
     return open_link

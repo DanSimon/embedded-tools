@@ -22,9 +22,16 @@ and edeploy, which release together under one version and one tag (`v<version>`)
   probe's firmware and features, each port's interface, target and polling, the current monitor's reading, and a
   polling switch per port. It doesn't read a probe while one of its ports is leased.
 - probectl: `scan()` takes `progress=`, a callback that gets each port's result as soon as the port is done.
+- probectl: on CMSIS-DAP v2 probes, scan reads an RP2040 board's device ID from its QSPI flash (the flash chip's
+  64-bit unique ID), so RP2040 boards are verified, found again after a move and told apart. Reading it reboots the
+  board, on every scan that reads it (`--dry-run` and the web page's included): the port's message says so, and
+  `scan --json` has a new `rebooted` field for each port. A board recorded without a device ID goes to identify on
+  the next scan.
 
 ### Changed
 
+- pytest-hwi: `verify()` doesn't check RP2040 boards, and doesn't warn about them: reading their ID would reboot
+  them as the session starts.
 - probectl: scan no longer asks about a chip whose debug port is locked (it can't read its device ID). It reports the
   port as `locked`, which needs attention (exit status 1).
 

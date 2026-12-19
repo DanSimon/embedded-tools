@@ -1,5 +1,5 @@
 """The chips probectl can identify: vendors by JEP106 code, Cortex-M cores by CPUID, the chip families it knows (by
-device code, and for most their unique ID, and for some their flash size and package), the control access ports that
+device code, how to read their unique ID, and for some their flash size and package), the control access ports that
 identify a locked chip, and the multidrop chips whose debug port it selects with TARGETSEL.
 
 Adding a family means adding a `Family` entry here, with addresses measured on a real board.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import Literal
 
 #: Vendor names by JEP106 code (continuation count, identity code), as probe-rs names them.
 VENDORS: dict[tuple[int, int], str] = {
@@ -87,10 +88,14 @@ class Line:
 NameParts = Callable[[str], tuple[str | None, int | None]]
 
 
+#: A routine that reads a family's unique ID, by name (see `Family.uid_read`).
+UidRoutine = Literal["rp2040-flash"]
+
+
 @dataclass(frozen=True)
 class Family:
-    """A chip family probectl knows, whose unique ID is `uid_words` 32-bit words at `uid_address` (None: the chip has
-    no unique ID)."""
+    """A chip family probectl knows, whose unique ID is `uid_words` 32-bit words at `uid_address`, or else is read by
+    the routine `uid_read` (neither: the chip has no unique ID)."""
 
     name: str
     #: The vendor of the family's chips, as `VENDORS` names it.
@@ -108,6 +113,16 @@ class Family:
     package: Word | None = None
     #: How the family's chip names encode pin count and flash size, if they do.
     name_parts: NameParts | None = None
+    #: The routine that reads the unique ID, for a family whose ID isn't at an address. Only scan runs it, on a
+    #: CMSIS-DAP probe: it can disturb the chip (`rp2040-flash` reboots it).
+    uid_read: UidRoutine | None = None
+
+    @property
+    def uid_kind(self) -> Literal["address", "routine"] | None:
+        """How the family's unique ID is read: at an address, by a routine (`uid_read`), or not at all (None)."""
+        if self.uid_address is not None:
+            return "address"
+        return "routine" if self.uid_read is not None else None
 
 
 #: STM32 flash-size codes, the last character of a chip name such as STM32G030C8, in KB.
@@ -171,8 +186,8 @@ FAMILIES: tuple[Family, ...] = (
         package=Word(0x1FFF7500, 0x1F),
         name_parts=st_name_parts,
     ),
-    # Known by TARGETID (part number 0x1002): its Cortex-M0+ has only Arm's ROM table. The chip has no unique ID, and
-    # the board's (its QSPI flash's) can't be read without halting the core.
+    # Known by TARGETID (part number 0x1002): its Cortex-M0+ has only Arm's ROM table. The chip has no unique ID: the
+    # board's is its QSPI flash's, read with the chip reset (`rp2040`).
     Family(
         "RP2040",
         RASPBERRY_PI,
@@ -180,6 +195,7 @@ FAMILIES: tuple[Family, ...] = (
         None,
         0,
         lines={0x1002: Line("RP2040", ("RP2040",), excluded=("RP2040_SELFDEBUG",))},
+        uid_read="rp2040-flash",
     ),
 )
 
@@ -212,11 +228,8 @@ class Multidrop:
     targetid: int
     #: TARGETID's bits 27:0 and the instance (TINSTANCE, bits 31:28) of the debug port to select.
     targetsel: int
-
-    @property
-    def instance(self) -> int:
-        """The selected debug port's TINSTANCE, as its DLPIDR (bits 31:28) reads it."""
-        return self.targetsel >> 28
+    #: The TARGETSEL of the chip's Rescue DP, whose power-up request resets the whole chip, if it has one.
+    rescue: int | None = None
 
     def matches(self, targetid: int) -> bool:
         """Whether a debug port reading this TARGETID is one of this chip's."""
@@ -228,7 +241,7 @@ class Multidrop:
 #: RP2040 can be the Rescue DP, where a power-up request resets the chip (RP2040 datasheet, "Rescue DP"). The
 #: RP2040's values are its datasheet's, and measured: every one of its debug ports reads TARGETID 0x01002927, and the
 #: Rescue DP's DLPIDR has instance 0xF.
-MULTIDROP: tuple[Multidrop, ...] = (Multidrop("RP2040", 0x01002927, 0x01002927),)
+MULTIDROP: tuple[Multidrop, ...] = (Multidrop("RP2040", 0x01002927, 0x01002927, rescue=0xF1002927),)
 
 
 def multidrop_of(targetid: int) -> Multidrop | None:

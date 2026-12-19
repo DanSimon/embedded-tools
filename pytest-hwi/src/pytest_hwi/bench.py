@@ -23,6 +23,7 @@ from probectl import (
     ProbeTagTarget,
     Resource,
 )
+from probectl.chips import family_of
 from probectl.inventory import port_name
 from pytest_hwi.holders import held_text, lock_text
 from pytest_hwi.rig import Rig
@@ -249,10 +250,14 @@ class BenchRig(Rig[T]):
     def verify(self) -> None:
         """Check, by its device ID, that the leased port has the board the inventory says.
 
-        Only a board rig whose board has a recorded device ID is checked. An unreadable ID is a warning.
+        Only a board rig whose board has a recorded device ID that can be read without disturbing the board is
+        checked: not an RP2040's, whose read reboots it (`probectl scan` checks those). An unreadable ID is a warning.
         """
         board = self.board
         if board is None or board.device_id is None:
+            return
+        family = family_of(board.chip)
+        if family is not None and family.uid_kind == "routine":
             return
         bench = session_bench()
         found = bench.read_device_id(self.selector, board.chip)

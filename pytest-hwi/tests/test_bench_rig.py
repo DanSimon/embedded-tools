@@ -237,6 +237,19 @@ def test_unreadable_device_id_warns(suite: Bench, world: World) -> None:
     result.stdout.fnmatch_lines(["*BenchWarning: rig nrf54l15: couldn't read the device ID on swd4.1*"])
 
 
+def test_rp2040_board_isnt_verified(suite: Bench, world: World, inventory: Inventory) -> None:
+    """An RP2040 board's recorded flash ID isn't read at the session's start (that would reboot it), and there's no
+    warning about it."""
+    inventory.unplace("dk54-a")
+    inventory.add_board("pico-a", "RP2040", device_id="5003151908968f1c", at=("swd4", 1), tags={"nrf54l15_dk"})
+    world.target(PORT[1], "RP2040", [0x50031519, 0x08968F1C])
+    suite.pytester.makepyfile(test_pico="def test_pico(board):\n    assert board.board.name == 'pico-a'\n")
+    result = suite.pytester.runpytest("test_pico.py")
+    result.assert_outcomes(passed=1)
+    assert "BenchWarning" not in result.stdout.str()
+    assert not [c for c in world_calls() if c.startswith(("read", "dap", "rp2040"))]
+
+
 def test_no_hint_for_bench_rigs(suite: Bench) -> None:
     """A bench rig that's on the bench but not detected gets no HWI_RIGS hint: its availability is known."""
     suite.conftest(RIGS + "\nBoard.detect = lambda self: False\nnrf.settle_s = 0.1\n")

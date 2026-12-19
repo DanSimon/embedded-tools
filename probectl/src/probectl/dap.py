@@ -1,10 +1,13 @@
 """Direct identification reads on CMSIS-DAP v2 probe ports: the DPIDR, the ROM tables, CPUID and a few memory words,
 in one attach and without probe-rs.
 
-Read-only, SWD and ADIv5 only, through MEM-AP 0. Memory reads first check that AP 0 is a MEM-AP with access to the
-system, since a locked chip's disabled AP can acknowledge reads and return junk; on a locked chip, a vendor's control
-access port (`chips.CTRL_APS`) may still say what it is. On a multidrop chip probectl knows (`chips.MULTIDROP`),
-attach selects the debug port to read through with TARGETSEL. The caller holds the port's lease.
+SWD and ADIv5 only, through MEM-AP 0. Memory access first checks that AP 0 is a MEM-AP with access to the system,
+since a locked chip's disabled AP can acknowledge reads and return junk; on a locked chip, a vendor's control access
+port (`chips.CTRL_APS`) may still say what it is. On a multidrop chip probectl knows (`chips.MULTIDROP`), attach
+selects the debug port to read through with TARGETSEL. The caller holds the port's lease.
+
+Identification only reads. Memory writes, core control and the Rescue DP reset are for reading an RP2040's flash ID
+(`rp2040`), and nothing else uses them.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import struct
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -60,6 +64,28 @@ CSW_DEVICE_EN = 0x40
 AP_CLASS_MEM = 0x8
 #: CPUID's address in the System Control Space.
 CPUID = 0xE000ED00
+#: The Cortex-M debug registers and their bits below, as the Armv6-M and Armv7-M Architecture Reference Manuals give
+#: them: halting control and status, core register selector and data.
+DHCSR = 0xE000EDF0
+DCRSR = 0xE000EDF4
+DCRDR = 0xE000EDF8
+#: DHCSR's write key, and its bits.
+DBGKEY = 0xA05F0000
+C_DEBUGEN = 1 << 0
+C_HALT = 1 << 1
+S_REGRDY = 1 << 16
+S_HALT = 1 << 17
+#: Set when the core has been reset since DHCSR was last read.
+S_RESET_ST = 1 << 25
+#: DCRSR.REGWnR: the core register transfer is a write.
+REG_WRITE = 1 << 16
+#: Core register numbers, as DCRSR.REGSEL selects them.
+REG_SP = 13
+REG_LR = 14
+REG_PC = 15
+REG_XPSR = 16
+#: How many times to poll DHCSR for S_REGRDY.
+REGRDY_POLLS = 100
 
 #: The SWD clock, in Hz.
 CLOCK_HZ = 1_000_000
@@ -288,7 +314,7 @@ class Dap:
                 multidrop = multidrop_of(targetid)
                 if multidrop is not None:
                     try:
-                        self._select_target(multidrop)
+                        self._select_target(multidrop, multidrop.targetsel)
                     except NoTarget as e:  # a debug port did answer: not an empty port
                         raise DapError(str(e)) from None
                 elif targetid & 1:  # bit 0 reads as one in an implemented TARGETID
@@ -327,16 +353,17 @@ class Dap:
             self.dp_write(DP_SELECT, 0)
             self._select = 0
 
-    def _select_target(self, chip: Multidrop) -> None:
-        """Wake the bus from dormant, select `chip`'s debug port with TARGETSEL and read its DPIDR, then check that its
-        TARGETID and DLPIDR name it.
+    def _select_target(self, chip: Multidrop, targetsel: int) -> None:
+        """Wake the bus from dormant, select the debug port of `chip` that `targetsel` names, and read its DPIDR, then
+        check that its TARGETID and DLPIDR name it.
 
         Raises `NoTarget` if nothing answers, and `DapError` if what answers isn't that debug port.
         """
+        self._mem_ap_checked = False
         self._swj(TO_DORMANT, "the JTAG-to-dormant sequence")
         self._swj(TO_SWD, "the dormant-to-SWD wake-up")
         self._swj(LINE_RESET, "the line reset")
-        self._targetsel(chip.targetsel)
+        self._targetsel(targetsel)
         try:
             self.dpidr = self.dp_read(DP_DPIDR)
         except DapError as e:
@@ -344,9 +371,9 @@ class Dap:
         self._clear_errors()
         targetid = self._read_banked(DP_BANK_TARGETID)
         dlpidr = self._read_banked(DP_BANK_DLPIDR)
-        if not chip.matches(targetid) or dlpidr >> 28 != chip.instance:
+        if not chip.matches(targetid) or dlpidr >> 28 != targetsel >> 28:
             raise DapError(
-                f"TARGETSEL {chip.targetsel:#010x} ({chip.name}) selected a debug port with TARGETID "
+                f"TARGETSEL {targetsel:#010x} ({chip.name}) selected a debug port with TARGETID "
                 f"{targetid:#010x} and DLPIDR {dlpidr:#010x}"
             )
         self.targetid = targetid
@@ -355,10 +382,46 @@ class Dap:
     def _selects(self, chip: Multidrop) -> bool:
         """Select `chip`'s debug port (`_select_target`); False if nothing answers."""
         try:
-            self._select_target(chip)
+            self._select_target(chip, chip.targetsel)
         except NoTarget:
             return False
         return True
+
+    def select(self, chip: Multidrop, targetsel: int | None = None) -> int:
+        """Select a debug port of the multidrop `chip` (by default the one probectl reads it through) as attach does,
+        and power it up. Returns its DPIDR.
+
+        Raises `ValueError` for the chip's Rescue DP (see `rescue_reset`), `NoTarget` if nothing answers and
+        `DapError` if what answers isn't that debug port.
+        """
+        targetsel = chip.targetsel if targetsel is None else targetsel
+        if targetsel == chip.rescue:
+            raise ValueError("the Rescue DP is only powered up to reset the chip: use rescue_reset")
+        self._withdraw_power_up()
+        self._select_target(chip, targetsel)
+        return self._power_up()
+
+    def rescue_reset(self, chip: Multidrop) -> int:
+        """Reset the whole multidrop `chip` through its Rescue DP (a debug power-up request, then its withdrawal), then
+        select and power up its usual debug port again (`select`). Returns that port's DPIDR.
+
+        Raises `ValueError` if the chip has no Rescue DP, and `DapError` if the Rescue DP doesn't answer or acknowledge
+        the request, or the usual port doesn't answer afterwards.
+        """
+        if chip.rescue is None:
+            raise ValueError(f"{chip.name} has no Rescue DP")
+        self._withdraw_power_up()
+        self._select_target(chip, chip.rescue)
+        self.dp_write(DP_CTRL_STAT, POWER_UP_REQ)
+        try:
+            for _ in range(POWER_UP_POLLS):
+                if self.dp_read(DP_CTRL_STAT) & POWER_UP_ACK == POWER_UP_ACK:
+                    break
+            else:
+                raise DapError("the Rescue DP doesn't acknowledge debug power-up")
+        finally:
+            self.dp_write(DP_CTRL_STAT, 0)
+        return self.select(chip)
 
     def _targetsel(self, value: int) -> None:
         """Write TARGETSEL as one raw sequence: no debug port acknowledges it, so a DAP_Transfer would stop at the ACK.
@@ -382,14 +445,17 @@ class Dap:
             raise DapError("the target doesn't acknowledge debug power-up")
         return self.dpidr
 
+    def _withdraw_power_up(self) -> None:
+        if self._powered:
+            self._powered = False
+            with contextlib.suppress(DapError):
+                self.dp_write(DP_CTRL_STAT, 0)
+
     def close(self) -> None:
         """Withdraw the power-up request (leaving the target's debug domain as it was), disconnect and release the
         link."""
         try:
-            if self._powered:
-                self._powered = False
-                with contextlib.suppress(DapError):
-                    self.dp_write(DP_CTRL_STAT, 0)
+            self._withdraw_power_up()
             self.link.transact(bytes([DAP_DISCONNECT]))
         except DapError:
             pass
@@ -496,6 +562,52 @@ class Dap:
     def read_words(self, address: int, words: int) -> list[int]:
         """Read `words` consecutive 32-bit words at `address`."""
         return self.read_at([address + 4 * i for i in range(words)])
+
+    def write_at(self, writes: Sequence[tuple[int, int]]) -> None:
+        """Write each `(address, value)` 32-bit word, in order, through MEM-AP 0. Raises `DapError` if AP 0 can't reach
+        memory (`check_mem_ap`) or a write fails."""
+        self.check_mem_ap()
+        requests = [*self._selecting(0, AP_CSW), (_ap_request(AP_CSW, read=False), CSW_32BIT)]
+        for address, value in writes:
+            requests += [(_ap_request(AP_TAR, read=False), address), (_ap_request(AP_DRW, read=False), value)]
+        self.transfer(requests)
+
+    def halt(self, timeout: float) -> None:
+        """Halt the core, and wait for it to stop (`wait_halted`)."""
+        self.write_at([(DHCSR, DBGKEY | C_DEBUGEN | C_HALT)])
+        self.wait_halted(timeout)
+
+    def run(self) -> None:
+        """Let a halted core run, with halting debug still enabled: a `bkpt` halts it again."""
+        self.write_at([(DHCSR, DBGKEY | C_DEBUGEN)])
+
+    def end_debug(self) -> None:
+        """Let the core run with halting debug disabled."""
+        self.write_at([(DHCSR, DBGKEY)])
+
+    def wait_halted(self, timeout: float) -> None:
+        """Wait up to `timeout` seconds for the core to halt. Raises `DapError` if it doesn't."""
+        deadline = time.monotonic() + timeout
+        while not self.read_at([DHCSR])[0] & S_HALT:
+            if time.monotonic() > deadline:
+                raise DapError(f"the core didn't halt within {timeout * 1000:.0f} ms")
+
+    def read_core_register(self, number: int) -> int:
+        """Read a halted core's register `number` (`REG_SP`, say)."""
+        self.write_at([(DCRSR, number)])
+        self._wait_regrdy()
+        return self.read_at([DCRDR])[0]
+
+    def write_core_register(self, number: int, value: int) -> None:
+        """Write a halted core's register `number` (`REG_SP`, say)."""
+        self.write_at([(DCRDR, value), (DCRSR, number | REG_WRITE)])
+        self._wait_regrdy()
+
+    def _wait_regrdy(self) -> None:
+        for _ in range(REGRDY_POLLS):
+            if self.read_at([DHCSR])[0] & S_REGRDY:
+                return
+        raise DapError("the core register transfer didn't complete")
 
 
 def _dp_request(address: int, *, read: bool) -> int:

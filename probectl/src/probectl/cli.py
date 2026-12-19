@@ -861,7 +861,11 @@ OUTCOME_STYLES = {
     default=None,
     help="Ask about unknown boards and probes (default: when stdin is a terminal), or never ask.",
 )
-@click.option("--dry-run", is_flag=True, help="Report what would change, and change nothing.")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Report what would change, and change nothing in the inventory (RP2040 boards are still rebooted).",
+)
 @click.option("--clear-empty", is_flag=True, help="Unplace boards recorded on ports where nothing answers.")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON instead of text (never asks).")
 @spec_dir_option
@@ -878,7 +882,7 @@ def scan_cmd(
     """Attach on each free port and bring the inventory up to date.
 
     Scans every port of every declared probe that's on USB, or just the given ones. A new board's spec is asked
-    for from the specs that fit its chip.
+    for from the specs that fit its chip. Reading an RP2040 board's ID reboots it, so its firmware restarts.
     """
     if as_json and interactive:
         raise click.UsageError("--json can't ask questions: drop -i")

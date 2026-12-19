@@ -92,10 +92,11 @@ What pytest-hwi and probectl are tested on:
   version prints
 - **Probes**: CMSIS-DAP v2 probes are read directly over USB. Other probes probe-rs supports (ST-Link, J-Link, ...)
   are read through probe-rs
-- **Chips `probectl scan` identifies**: Nordic nRF51, nRF52, nRF53, nRF54L and nRF91, STM32G0 and RP2040 (STM32G0
-  and RP2040 only on CMSIS-DAP v2 probes, and the RP2040 with no device ID; the
-  [table](../probectl/README.md#chips-scan-identifies) says how, and how to add a family). A board with any other
-  chip can be added by hand with its probe-rs chip name and used by rigs, but scan can't recognize it by device ID
+- **Chips `probectl scan` identifies**: Nordic nRF51, nRF52, nRF53, nRF54L and nRF91, STM32G0 and RP2040 (STM32G0 and
+  RP2040 only on CMSIS-DAP v2 probes, and the RP2040 by its QSPI flash's ID, which scan reboots the board to read, so
+  `verify()` doesn't check it; the [table](../probectl/README.md#chips-scan-identifies) says how, and how to add a
+  family). A board with any other chip can be added by hand with its probe-rs chip name and used by rigs, but scan can't
+  recognize it by device ID
 - **Not supported**: multidrop and dormant SWD targets other than the RP2040 (the RP2350, say), and multidrop on
   probes other than CMSIS-DAP v2
 
