@@ -654,7 +654,7 @@ function identifyForm(port) {
       await refreshScan();
       refreshBench();
     } catch (e) {
-      showMessages(messages, e.holder ? `${e.message} (${describeHolder(e.holder)})` : e.message);
+      showMessages(messages, e.message);
       if (e.status === 409) await refreshScan();
     } finally {
       submit.disabled = false;
@@ -768,7 +768,7 @@ function openAddBoard() {
       const where = data.board.placement ? ` on ${data.board.placement.port_name}` : "";
       done(`Added board ${data.board.name}${where}.` + data.warnings.map((w) => ` Warning: ${w}.`).join(""));
     } catch (e) {
-      showMessages(messages, e.holder ? `${e.message} (${describeHolder(e.holder)})` : e.message);
+      showMessages(messages, e.message);
     } finally {
       submit.disabled = false;
     }
