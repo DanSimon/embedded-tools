@@ -3,11 +3,11 @@ inventory up to date.
 
 On CMSIS-DAP probes, probectl reads the chip itself (`dap`); on others, through probe-rs. A board whose device ID is
 known is found again wherever it moved. Reading an RP2040 board's ID reboots it (`rp2040`), and the port's result says
-so. A unique ID is only read where the chip, or at least its vendor, is known,
-and a port where probe-rs fails (no permission, a busy probe) is reported as an error, never as empty. A chip whose
-debug port is locked is reported as locked, and identified by its control access port where it has one. Anything else
-goes to an `identify` callback (the CLI's prompts), or is reported as needing identification, with the probe-rs chip
-names it could be and a suggested board name.
+so. A unique ID is only read where the chip, or at least its vendor, is known, and a port where probe-rs fails (no
+permission, a busy probe) is reported as an error, never as empty. A chip whose debug port is locked is reported as
+locked, and identified by its control access port where it has one. Anything else goes to an `identify` callback (the
+CLI's prompts), or is reported as needing identification, with the probe-rs chip names it could be and a suggested board
+name.
 """
 
 from __future__ import annotations

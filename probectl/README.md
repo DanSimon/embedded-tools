@@ -172,13 +172,13 @@ with each spec's `board.description`; the only one is the default. A spec named 
 `board add` checks it. Without a specs directory, the question isn't asked, and a warning says so. Scan's messages
 name a board with its spec: `nrf54l15-3 (acme_sensor), device ID …`.
 
-The existing-board list leaves out boards whose recorded DPIDR or device code differs, and puts the recorded board,
-then boards of the family read, first. Without a terminal, scan lists what needs identifying (with "could be A, B,
-C" when it has candidates) and exits 1. Scan also offers to add probes on USB that aren't in the inventory.
-`--dry-run` changes nothing in the inventory (it still reboots the RP2040 boards it reads), and exits 1 if anything
-would change. If probe-rs can't list probes, scan says why and
-exits 1 without scanning. Warnings (a port read through probe-rs because it couldn't be opened directly, a failed
-`probe-rs chip list`, an RP2040 that may be held in its bootrom) are printed, and are in the JSON's `warnings`.
+The existing-board list leaves out boards whose recorded DPIDR or device code differs, and puts the recorded board, then
+boards of the family read, first. Without a terminal, scan lists what needs identifying (with "could be A, B, C" when it
+has candidates) and exits 1. Scan also offers to add probes on USB that aren't in the inventory. `--dry-run` changes
+nothing in the inventory (it still reboots the RP2040 boards it reads), and exits 1 if anything would change. If
+probe-rs can't list probes, scan says why and exits 1 without scanning. Warnings (a port read through probe-rs because
+it couldn't be opened directly, a failed `probe-rs chip list`, an RP2040 that may be held in its bootrom) are printed,
+and are in the JSON's `warnings`.
 
 `--json` never asks: it reports the ports to identify, and the locked ones, in `needs_attention`, and the ports it
 couldn't read in `errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the
@@ -226,32 +226,32 @@ flash-size code and pin-count letter match what was read. On an STM32G030C8 that
 `STM32G031C8` and `STM32G041C8`: the chip can't tell G030, G031 and G041 apart.
 
 To add a family, add a `Family` to `FAMILIES` in `probectl/src/probectl/chips.py`: its vendor, probe-rs chip-name
-prefixes, device codes and the chip-name prefixes each covers (`lines`), the unique ID's address and length (`None`
-for a chip without one, or whose ID a routine reads: `uid_read`), and, if the chip has them, the flash-size and package words and a package-code-to-pin-letter
-map. A vendor whose chip names encode flash and pins needs a name decoder (`name_parts`; ST's is there). A multidrop
-chip also needs a `Multidrop` entry in `MULTIDROP`. Measure the addresses on a real board: they move between series.
+prefixes, device codes and the chip-name prefixes each covers (`lines`), the unique ID's address and length (`None` for
+a chip without one, or whose ID a routine reads: `uid_read`), and, if the chip has them, the flash-size and package
+words and a package-code-to-pin-letter map. A vendor whose chip names encode flash and pins needs a name decoder
+(`name_parts`; ST's is there). A multidrop chip also needs a `Multidrop` entry in `MULTIDROP`. Measure the addresses on
+a real board: they move between series.
 
 ### Hardware access
 
 probectl reads the chip itself on CMSIS-DAP v2 probes: it opens the port's USB interface (the number in its probe-rs
-selector) and speaks CMSIS-DAP over SWD, in one attach per port. It reads the DPIDR, walks the ROM tables from AP 0
-for the vendor and device code, reads CPUID for the core, and reads the family's unique ID, flash size and package
-words, then powers the debug domain back down and disconnects, as probe-rs does. It writes to a target only on an
-RP2040, and only to read its flash ID: memory writes, halting and running core 0, its core registers, and the
-Rescue DP's reset. Before any memory read it checks
-that AP 0 is a MEM-AP with access to the system; if it isn't, the chip is taken as locked, and only Nordic's CTRL-AP
-(AP 2 on an nRF54L: its APPROTECT status and part number) is read. Only ADIv5 targets on AP 0 are read this way. A
-port that can't be opened, or a probe that fails before the target is asked, falls back to probe-rs with a warning.
+selector) and speaks CMSIS-DAP over SWD, in one attach per port. It reads the DPIDR, walks the ROM tables from AP 0 for
+the vendor and device code, reads CPUID for the core, and reads the family's unique ID, flash size and package words,
+then powers the debug domain back down and disconnects, as probe-rs does. It writes to a target only on an RP2040, and
+only to read its flash ID: memory writes, halting and running core 0, its core registers, and the Rescue DP's reset.
+Before any memory read it checks that AP 0 is a MEM-AP with access to the system; if it isn't, the chip is taken as
+locked, and only Nordic's CTRL-AP (AP 2 on an nRF54L: its APPROTECT status and part number) is read. Only ADIv5 targets
+on AP 0 are read this way. A port that can't be opened, or a probe that fails before the target is asked, falls back to
+probe-rs with a warning.
 
-Multidrop chips share one SWD bus between several debug ports, and a host selects one with a TARGETSEL write.
-Without one, an attach reaches whichever debug port the last host left the bus on, or none. probectl knows the chips
-in `MULTIDROP` in `probectl/src/probectl/chips.py` (the RP2040): when the debug port that answers reads one of their
+Multidrop chips share one SWD bus between several debug ports, and a host selects one with a TARGETSEL write. Without
+one, an attach reaches whichever debug port the last host left the bus on, or none. probectl knows the chips in
+`MULTIDROP` in `probectl/src/probectl/chips.py` (the RP2040): when the debug port that answers reads one of their
 TARGETIDs, or nothing answers at all, it wakes the bus from dormant, selects the chip's debug port (core 0's, on an
-RP2040) and checks its TARGETID and DLPIDR before powering it up. The one that answered isn't powered up first: on
-an RP2040 it can be the Rescue DP, where a power-up request resets the chip, which only the flash ID read does on
-purpose. Other multidrop or dormant targets (the
-RP2350, say) aren't supported yet, and neither is multidrop through probe-rs, for probes probectl doesn't read
-directly.
+RP2040) and checks its TARGETID and DLPIDR before powering it up. The one that answered isn't powered up first: on an
+RP2040 it can be the Rescue DP, where a power-up request resets the chip, which only the flash ID read does on purpose.
+Other multidrop or dormant targets (the RP2350, say) aren't supported yet, and neither is multidrop through probe-rs,
+for probes probectl doesn't read directly.
 
 The `probe-rs` CLI is used for:
 
@@ -312,10 +312,10 @@ From the page you can:
 - **Scan** every port, one probe or one port. The scan runs in the server, as `probectl scan --no-input` does
   (held ports are skipped, nothing is erased), and the page shows each port's result as it comes in. One scan runs
   at a time.
-- **Identify** each port the scan left to identify, with a form like `probectl scan -i`'s questions: a new board
-  (chip, name, description, spec, tags) or one of the existing boards the target could be. Recording it scans that
-  port again, and refuses if the target there isn't the one the scan read (its device ID, or for a chip without
-  one, its DPIDR and device code): scan again then. An RP2040 is rebooted again by that scan. Identifying is refused while a scan runs.
+- **Identify** each port the scan left to identify, with a form like `probectl scan -i`'s questions: a new board (chip,
+  name, description, spec, tags) or one of the existing boards the target could be. Recording it scans that port again,
+  and refuses if the target there isn't the one the scan read (its device ID, or for a chip without one, its DPIDR and
+  device code): scan again then. An RP2040 is rebooted again by that scan. Identifying is refused while a scan runs.
 - **Add a board** by hand, as `probectl board add`, placing it on a port or not, and **add a probe** found on USB,
   as `probectl probe add`.
 
