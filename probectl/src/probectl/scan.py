@@ -2,7 +2,8 @@
 inventory up to date.
 
 On CMSIS-DAP probes, probectl reads the chip itself (`dap`); on others, through probe-rs. A board whose device ID is
-known is found again wherever it moved. A unique ID is only read where the chip, or at least its vendor, is known,
+known is found again wherever it moved. Reading an RP2040 board's ID reboots it (`rp2040`), and the port's result says
+so. A unique ID is only read where the chip, or at least its vendor, is known,
 and a port where probe-rs fails (no permission, a busy probe) is reported as an error, never as empty. A chip whose
 debug port is locked is reported as locked, and identified by its control access port where it has one. Anything else
 goes to an `identify` callback (the CLI's prompts), or is reported as needing identification, with the probe-rs chip
@@ -14,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
+from probectl import rp2040
 from probectl.bench import Bench
 from probectl.chips import (
     FAMILIES,
@@ -67,6 +69,10 @@ class Reading:
     device_id: str | None = None
     #: The chip name the ID was read as (a family without device codes).
     read_as: str | None = None
+    #: Whether reading the ID rebooted the chip.
+    rebooted: bool = False
+    #: Why the chip may be left held after reading its ID, if it may be.
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +144,8 @@ class PortResult:
     locked: str | None = None
     #: The spec of `board`, as the inventory has it after the scan.
     spec: str | None = None
+    #: Whether scan rebooted the chip to read its device ID.
+    rebooted: bool = False
 
 
 @dataclass
@@ -262,6 +270,8 @@ def _read_probe_rs(bench: Bench, selector: str, recorded: Board | None) -> Readi
 
 
 def _uid(d: Dap, family: Family) -> str | None:
+    """Read a family's unique ID at its address. A family read by a routine is only read once its device code has
+    identified the chip (`_family_reads`)."""
     if family.uid_address is None:
         return None
     try:
@@ -270,13 +280,26 @@ def _uid(d: Dap, family: Family) -> str | None:
         return None
 
 
+def _routine_uid(d: Dap, family: Family) -> Reading | None:
+    """Read the unique ID of a chip of `family`, known by its device code, with the family's routine, if it has one:
+    the device ID, whether the chip was rebooted, and a warning if it may be left held. `attach` and `identity` are
+    left for the caller to fill in."""
+    if family.uid_read == "rp2040-flash" and d.multidrop is not None:
+        read = rp2040.read_flash_id(d, d.multidrop)
+        warning = None
+        if read.reboot_error is not None:
+            warning = f"the RP2040 may be held in its bootrom; power-cycle it ({read.reboot_error})"
+        return Reading(Attach(True, None, ""), Identity(), read.device_id, rebooted=True, warning=warning)
+    return None
+
+
 def _of_family(identity: Identity, family: Family) -> Identity:
     """`identity` as a chip of `family`, known by its device code: its family and line."""
     line = family.lines[identity.device_code] if identity.device_code is not None else None
     return replace(identity, family=family.name, line=line.name if line else None, lines=line.prefixes if line else ())
 
 
-def _family_reads(d: Dap, family: Family, identity: Identity) -> tuple[Identity, str | None]:
+def _family_reads(d: Dap, family: Family, identity: Identity, designers: tuple[str, ...]) -> Reading:
     """Read what `family` (known by its device code) gives up: flash size, package and unique ID."""
     flash_kb = package = None
     try:
@@ -294,7 +317,11 @@ def _family_reads(d: Dap, family: Family, identity: Identity) -> tuple[Identity,
         package=package,
         pins=line.pins.get(package) if line is not None and package is not None else None,
     )
-    return identity, _uid(d, family)
+    attach = Attach(True, None, "", designers)
+    routine = _routine_uid(d, family)
+    if routine is not None:
+        return replace(routine, attach=attach, identity=identity)
+    return Reading(attach, identity, _uid(d, family))
 
 
 def _read_direct(bench: Bench, selector: str, recorded: Board | None) -> Reading:
@@ -329,8 +356,7 @@ def _read_direct(bench: Bench, selector: str, recorded: Board | None) -> Reading
         if family is not None:
             if identity.locked is not None:
                 return Reading(Attach(True, None, "", designers), _of_family(identity, family))
-            identity, device_id = _family_reads(d, family, identity)
-            return Reading(Attach(True, None, "", designers), identity, device_id)
+            return _family_reads(d, family, identity, designers)
         if identity.locked is not None:
             return Reading(Attach(True, None, "", designers), identity)
         # No device code to go by: the recorded board's family first, in this attach, if the vendor is its own.
@@ -393,9 +419,13 @@ def _identity(dpidr: int | None, probed: Probed | None) -> Identity:
 def _read(bench: Bench, selector: str, recorded: Board | None, report: ScanReport, port: str) -> Reading:
     if bench.direct(selector):
         try:
-            return _read_direct(bench, selector, recorded)
+            reading = _read_direct(bench, selector, recorded)
         except DapUnavailable as e:
             report.warnings.append(f"{port}: no direct reads ({e}); used probe-rs")
+        else:
+            if reading.warning is not None:
+                report.warnings.append(f"{port}: {reading.warning}")
+            return reading
     return _read_probe_rs(bench, selector, recorded)
 
 
@@ -553,6 +583,30 @@ def _scan_port(
         reading = _read(bench, selector, recorded, report, name)
     except ProbeRsError as e:
         return PortResult(name, "error", f"{e}{kept}", board)
+    result = _settle_port(
+        bench, locks, probe, port, selector, recorded, reading, identify, dry_run, clear_empty, holder, chip_names
+    )
+    if reading.rebooted:
+        result = replace(result, message=f"{result.message}; rebooted to read its flash ID", rebooted=True)
+    return result
+
+
+def _settle_port(
+    bench: Bench,
+    locks: Locks,
+    probe: Probe,
+    port: int,
+    selector: str,
+    recorded: Board | None,
+    reading: Reading,
+    identify: Identify | None,
+    dry_run: bool,
+    clear_empty: bool,
+    holder: Holder,
+    chip_names: Callable[[], list[str]],
+) -> PortResult:
+    name = probe.port_name(port)
+    inv = bench.inventory
     attach = reading.attach
     if not attach.answered:
         if recorded is None:
@@ -587,7 +641,7 @@ def _scan_port(
         family = family_of(chip) or family_named(reading.identity.family)
         why = locked or (
             f"{family.name} has no device ID"
-            if family and family.uid_address is None
+            if family and family.uid_kind is None
             else "device ID unreadable"
             if family
             else f"can't read a {chip or 'unknown chip'}'s device ID"
@@ -606,7 +660,7 @@ def describe_chip(found: Found) -> list[str]:
     """
     ident = found.identity
     family = family_named(ident.family) or family_of(found.chip)
-    no_id = "no device ID" if family is not None and family.uid_address is None else "device ID unreadable"
+    no_id = "no device ID" if family is not None and family.uid_kind is None else "device ID unreadable"
     device = f"device ID {found.device_id}" if found.device_id else ident.locked or no_id
     if found.chip and not chip_is_recorded(found):
         return [found.chip, device]

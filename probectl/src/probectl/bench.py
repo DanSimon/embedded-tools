@@ -330,10 +330,11 @@ class Bench:
     def read_device_id(self, selector: str, chip: str) -> str | None:
         """Read the unique ID of the chip on `selector` (a `chip`), directly or through probe-rs. None if unreadable.
 
-        The caller holds the port's lease.
+        Only an ID at an address is read, which leaves the chip undisturbed: a family whose ID is read by a routine
+        (the RP2040's, which reboots it) gives None. The caller holds the port's lease.
         """
         family = family_of(chip)
-        if family is None or family.uid_address is None:
+        if family is None or family.uid_kind != "address" or family.uid_address is None:
             return None
         if not self.direct(selector):
             return self.probe_rs.read_device_id(selector, chip)

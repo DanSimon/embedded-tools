@@ -105,6 +105,7 @@ def port_result_json(r: PortResult) -> dict[str, Any]:
         "spec": r.spec,
         "changes": r.changes,
         "locked": r.locked,
+        "rebooted": r.rebooted,
     }
     if r.found is not None:
         ident = r.found.identity

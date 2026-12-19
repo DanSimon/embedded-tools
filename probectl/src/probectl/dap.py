@@ -78,6 +78,11 @@ S_HALT = 1 << 17
 S_RESET_ST = 1 << 25
 #: DCRSR.REGWnR: the core register transfer is a write.
 REG_WRITE = 1 << 16
+#: Core register numbers, as DCRSR.REGSEL selects them.
+REG_SP = 13
+REG_LR = 14
+REG_PC = 15
+REG_XPSR = 16
 #: How many times to poll DHCSR for S_REGRDY.
 REGRDY_POLLS = 100
 
@@ -587,13 +592,13 @@ class Dap:
                 raise DapError(f"the core didn't halt within {timeout * 1000:.0f} ms")
 
     def read_core_register(self, number: int) -> int:
-        """Read a halted core's register `number` (DCRSR.REGSEL: 13 SP, 14 LR, 15 PC, 16 xPSR)."""
+        """Read a halted core's register `number` (`REG_SP`, say)."""
         self.write_at([(DCRSR, number)])
         self._wait_regrdy()
         return self.read_at([DCRDR])[0]
 
     def write_core_register(self, number: int, value: int) -> None:
-        """Write a halted core's register `number` (as `read_core_register` numbers them)."""
+        """Write a halted core's register `number` (`REG_SP`, say)."""
         self.write_at([(DCRDR, value), (DCRSR, number | REG_WRITE)])
         self._wait_regrdy()
 

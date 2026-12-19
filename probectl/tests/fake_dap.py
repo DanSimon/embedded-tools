@@ -11,7 +11,9 @@ memory read faults, an ST chip's UID reads fault. An nRF54L also has Nordic's CT
 APPROTECT status and part number. An RP2040 (`"family": "RP2040"`) is a multidrop target: a line reset alone reaches its
 Rescue DP (as when it was selected last), which has no APs and resets the chip on a power-up request; after the
 dormant wake-up, a line reset and a TARGETSEL for core 0 or the Rescue DP, that DP answers. Core 0's has Arm's
-Cortex-M0+ ROM table, and `Rp2040` models what reading its QSPI flash's unique ID (`device_id`, as two words) uses.
+Cortex-M0+ ROM table, and `Rp2040` models what reading its QSPI flash's unique ID (`device_id`, as two words) uses:
+`later_ids` are what later reads of it give, `hang` a bootrom routine that never returns, and `"watchdog": false` a
+watchdog that doesn't reboot the chip.
 
 Only an RP2040 takes memory writes: one to any other target fails the test. Every open is logged to
 `$FAKE_PROBE_RS_LOG` as `dap <selector>`, and an RP2040's resets as `rp2040 rescue-reset` and `rp2040 reboot`.
@@ -68,13 +70,23 @@ class Rp2040:
     reboot, and a flash answering `0x4B` with its ID.
 
     `flash_ids` are what successive `0x4B` commands read (the last one repeats); empty, the flash doesn't know `0x4B`
-    and answers `FF`. `hang` names a routine (`IF`, `EX`) that never returns.
+    and answers `FF`. `hang` names a routine (`IF`, `EX`) that never returns, and with `watchdog` False, the watchdog's
+    trigger does nothing.
     """
 
-    def __init__(self, memory: dict[int, int], flash_ids: list[bytes], hang: str | None, log: Callable[[str], None]):
+    def __init__(
+        self,
+        memory: dict[int, int],
+        flash_ids: list[bytes],
+        log: Callable[[str], None],
+        *,
+        hang: str | None = None,
+        watchdog: bool = True,
+    ) -> None:
         self.memory = memory
         self.flash_ids = flash_ids
         self.hang = hang
+        self.watchdog = watchdog
         self.log = log
         #: "firmware", "bootrom" (parked after a rescue reset), or "stuck" (running, but nowhere useful).
         self.state = "firmware"
@@ -160,7 +172,7 @@ class Rp2040:
         elif address == 0x40010008:
             self.wdsel = value
         elif address == 0x40058000:
-            if value & 1 << 31:
+            if value & 1 << 31 and self.watchdog:
                 self.log("rp2040 reboot")
                 self.debugen_at_reboot = self.debugen
                 full = self.scratch4 == 0 and self.wdsel == 0x1FFFC
@@ -307,7 +319,7 @@ def model(target: dict[str, Any], log: Callable[[str], None] = lambda line: None
         m.rescue.targetid, m.rescue.dlpidr = RP2040_TARGETID, 0xF0000001
         reads = [uid, *target.get("later_ids", [])] if uid is not None else []
         flash_ids = [b"".join(w.to_bytes(4, "big") for w in words) for words in reads]
-        m.chip = Rp2040(m.memory, flash_ids, target.get("hang"), log)
+        m.chip = Rp2040(m.memory, flash_ids, log, hang=target.get("hang"), watchdog=target.get("watchdog", True))
         return m
     if family == "other":  # Arm's own ROM table and a Cortex-M3, with SRAM from 0x10000000
         m = Model(target.get("dpidr", 0x4BA00477), 0x24770011, 0xE00FF003, 0x412FC230)

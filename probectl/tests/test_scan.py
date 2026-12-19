@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import SERIAL, World
-from probectl import Bench, ExistingBoard, Locks, NewBoard, PortResult, ProbeRs, scan
+from probectl import Bench, ExistingBoard, Locks, NewBoard, PortResult, ProbeRs, rp2040, scan
 from probectl.scan import Found, board_candidates, chip_candidates, suggest_name
 
 SEL = "1209:0001-{}:" + SERIAL
@@ -570,38 +570,128 @@ def test_adding_a_probe_under_a_taken_name_is_a_warning(four_port: Bench, world:
 
 
 RPI = "Raspberry Pi Trading Ltd"
+#: A Pico's flash ID (measured on a W25Q16JV), as the fake's two words and as scan records it.
+PICO_FLASH = [0x50031519, 0x08968F1C]
+PICO_ID = "5003151908968f1c"
+REBOOTED = "; rebooted to read its flash ID"
+
+
+@pytest.fixture(autouse=True)
+def short_rp2040_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rp2040, "CALL_TIMEOUT", 0.02)
+    monkeypatch.setattr(rp2040, "REBOOT_SETTLE", 0)
+
+
+def rp2040_events(world: World) -> list[str]:
+    return [c.split()[1] for c in world.calls() if c.startswith("rp2040 ")]
 
 
 @pytest.fixture
-def rp2040(four_port: Bench, world: World) -> Bench:
-    """`four_port` plus an RP2040 on port 2, recorded there as `rp2040-1` with core 0's DPIDR."""
-    world.target(SEL.format(2), "RP2040", None, designer=RPI)
-    four_port.add_board("rp2040-1", "RP2040", at=("swd4", 2), dpidr=0x0BC12477)
+def pico(four_port: Bench, world: World) -> Bench:
+    """`four_port` plus a Pico on port 2, recorded there as `rp2040-1` with its flash ID."""
+    world.target(SEL.format(2), "RP2040", PICO_FLASH, designer=RPI)
+    four_port.add_board("rp2040-1", "RP2040", at=("swd4", 2), device_id=PICO_ID)
     return four_port
 
 
-def test_rp2040_keeps_recorded_board(rp2040: Bench, world: World) -> None:
-    """An RP2040, known by its TARGETID, on the port its board is recorded on stays there, unverified (it has no
-    device ID), in one direct attach."""
-    report = scan(rp2040, ["swd4.2"])
-    assert outcomes(report) == {"swd4.2": "unverified"}
-    assert report.ports[0].message == "rp2040-1, unverified (RP2040 has no device ID)"
-    assert [c for c in world.calls() if not c.startswith("list")] == [f"dap {SEL.format(2)}"]
+def test_rp2040_is_verified_by_its_flash_id(pico: Bench, world: World) -> None:
+    """A recorded RP2040 board is verified by its flash ID, in one direct attach that resets the chip and reboots it,
+    and the port's result says so."""
+    report = scan(pico, ["swd4.2"])
+    assert outcomes(report) == {"swd4.2": "verified"}
+    assert report.ports[0].message == f"rp2040-1, device ID {PICO_ID}{REBOOTED}"
+    assert report.ports[0].rebooted and not report.warnings
+    assert [c for c in world.calls() if c.startswith("dap")] == [f"dap {SEL.format(2)}"]
+    assert rp2040_events(world) == ["rescue-reset", "reboot"]
 
 
-def test_clear_empty_leaves_an_rp2040_alone(rp2040: Bench, world: World) -> None:
-    report = scan(rp2040, ["swd4.2"], clear_empty=True)
+def test_moved_rp2040_is_found_again(pico: Bench, world: World) -> None:
+    world.remove(SEL.format(2))
+    world.target(SEL.format(3), "RP2040", PICO_FLASH, designer=RPI)
+    report = scan(pico, ["swd4.2", "swd4.3"])
+    assert outcomes(report) == {"swd4.2": "empty", "swd4.3": "moved"}
+    assert report.ports[1].message == f"moved rp2040-1 here from swd4.2{REBOOTED}"
+    placement = pico.inventory.board("rp2040-1").placement
+    assert placement is not None and placement.port == 3
+
+
+def test_rp2040_boards_are_told_apart(pico: Bench, world: World) -> None:
+    """A second RP2040 with another flash ID isn't the recorded board: it goes to identify, which records its ID."""
+    world.target(SEL.format(3), "RP2040", [0xE6614C31, 0x1B2A4C2D], designer=RPI)
+    report = scan(pico, ["swd4.3"], dry_run=True)
+    assert outcomes(report) == {"swd4.3": "identify"}
+    assert report.ports[0].message == f"unknown board: RP2040, device ID e6614c311b2a4c2d; could be RP2040{REBOOTED}"
+
+    def identify(found: Found, candidates: object) -> NewBoard:
+        return NewBoard(found.suggested_name or "?", found.chip or "?")
+
+    assert outcomes(scan(pico, ["swd4.3"], identify=identify)) == {"swd4.3": "identified"}
+    assert pico.inventory.board("rp2040-2").device_id == "e6614c311b2a4c2d"
+    assert outcomes(scan(pico, ["swd4.2", "swd4.3"])) == {"swd4.2": "verified", "swd4.3": "verified"}
+
+
+@pytest.mark.parametrize(
+    ("flash", "model"),
+    [(None, {}), (PICO_FLASH, {"hang": "EX"}), (PICO_FLASH, {"later_ids": [[0x50031519, 0x08968F1D]]})],
+    ids=["ff", "hang", "disagree"],
+)
+def test_unreadable_rp2040_id(pico: Bench, world: World, flash: list[int] | None, model: dict[str, object]) -> None:
+    """A flash without `0x4B`, a bootrom routine that never returns and two reads that disagree all give no device
+    ID, so the board is unverified, and the chip is still rebooted."""
+    world.target(SEL.format(2), "RP2040", flash, designer=RPI, **model)
+    report = scan(pico, ["swd4.2"])
     assert outcomes(report) == {"swd4.2": "unverified"}
-    placement = rp2040.inventory.board("rp2040-1").placement
+    assert report.ports[0].message == f"rp2040-1, unverified (device ID unreadable){REBOOTED}"
+    assert rp2040_events(world) == ["rescue-reset", "reboot"]
+
+
+def test_rp2040_held_after_a_failed_reboot_is_a_warning(pico: Bench, world: World) -> None:
+    world.target(SEL.format(2), "RP2040", PICO_FLASH, designer=RPI, watchdog=False)
+    report = scan(pico, ["swd4.2"])
+    assert outcomes(report) == {"swd4.2": "verified"}
+    assert report.warnings == [
+        "swd4.2: the RP2040 may be held in its bootrom; power-cycle it (the watchdog didn't reset the chip)"
+    ]
+
+
+def test_dry_run_reads_and_reboots_an_rp2040(pico: Bench, world: World) -> None:
+    report = scan(pico, ["swd4.2"], dry_run=True)
+    assert outcomes(report) == {"swd4.2": "verified"} and report.ports[0].rebooted
+    assert rp2040_events(world) == ["rescue-reset", "reboot"]
+
+
+def test_clear_empty_leaves_an_rp2040_alone(pico: Bench, world: World) -> None:
+    report = scan(pico, ["swd4.2"], clear_empty=True)
+    assert outcomes(report) == {"swd4.2": "verified"}
+    placement = pico.inventory.board("rp2040-1").placement
     assert placement is not None and placement.port == 2
 
 
+def test_rp2040_recorded_without_an_id_goes_to_identify(four_port: Bench, world: World) -> None:
+    """A board recorded with no device ID, once its ID can be read, goes to identify, which offers it first; answering
+    with it records the ID."""
+    world.target(SEL.format(2), "RP2040", PICO_FLASH, designer=RPI)
+    four_port.add_board("rp2040-1", "RP2040", at=("swd4", 2), dpidr=0x0BC12477)
+    report = scan(four_port, ["swd4.2"])
+    assert outcomes(report) == {"swd4.2": "identify"}
+    assert report.ports[0].message.endswith(f"; rp2040-1 is recorded here{REBOOTED}")
+    offered: list[list[str]] = []
+
+    def identify(found: Found, candidates: list) -> ExistingBoard:  # type: ignore[type-arg]
+        offered.append([b.name for b in candidates])
+        return ExistingBoard(candidates[0].name)
+
+    assert outcomes(scan(four_port, ["swd4.2"], identify=identify)) == {"swd4.2": "identified"}
+    assert offered[0][0] == "rp2040-1"
+    assert four_port.inventory.board("rp2040-1").device_id == PICO_ID
+
+
 def test_new_rp2040_is_identified(four_port: Bench, world: World) -> None:
-    """An unrecorded RP2040 goes to identify as one, and once added is kept on later scans."""
-    world.target(SEL.format(2), "RP2040", None, designer=RPI)
+    """An unrecorded RP2040 goes to identify as one, and once added with its flash ID is verified on later scans."""
+    world.target(SEL.format(2), "RP2040", PICO_FLASH, designer=RPI)
     report = scan(four_port, ["swd4.2"], dry_run=True)
     assert outcomes(report) == {"swd4.2": "identify"}
-    assert report.ports[0].message == "unknown board: RP2040, no device ID; could be RP2040"
+    assert report.ports[0].message == f"unknown board: RP2040, device ID {PICO_ID}; could be RP2040{REBOOTED}"
     found = report.ports[0].found
     assert found is not None and found.candidates == ("RP2040",) and found.chip == "RP2040"
     assert found.suggested_name == "rp2040-1"
@@ -612,16 +702,25 @@ def test_new_rp2040_is_identified(four_port: Bench, world: World) -> None:
 
     assert outcomes(scan(four_port, ["swd4.2"], identify=identify)) == {"swd4.2": "identified"}
     board = four_port.inventory.board("rp2040-1")
-    assert (board.chip, board.dpidr, board.device_code, board.device_id) == ("RP2040", 0x0BC12477, 0x1002, None)
-    assert outcomes(scan(four_port, ["swd4.2"])) == {"swd4.2": "unverified"}
+    assert (board.chip, board.dpidr, board.device_code, board.device_id) == ("RP2040", 0x0BC12477, 0x1002, PICO_ID)
+    assert outcomes(scan(four_port, ["swd4.2"])) == {"swd4.2": "verified"}
 
 
 def test_rp2040_isnt_the_recorded_nrf52(four_port: Bench, world: World) -> None:
     """An RP2040 where an nRF52833 is recorded: its TARGETID rules that board out."""
-    world.target(SEL.format(0), "RP2040", None, designer=RPI)
+    world.target(SEL.format(0), "RP2040", PICO_FLASH, designer=RPI)
     report = scan(four_port, ["swd4.0"])
     assert outcomes(report) == {"swd4.0": "identify"}
-    assert report.ports[0].message.endswith("could be RP2040; dk52-a (nrf52833dk) is recorded here")
+    assert report.ports[0].message.endswith(f"could be RP2040; dk52-a (nrf52833dk) is recorded here{REBOOTED}")
+
+
+def test_other_chips_are_never_written_to(g0: Bench, world: World) -> None:
+    """Scanning nRF and STM32 targets writes nothing to them (the fake fails the scan on any memory write) and
+    reboots nothing."""
+    report = scan(g0)
+    assert {r.outcome for r in report.ports if r.port.startswith("swd4")} == {"verified", "empty"}
+    assert not any(r.rebooted for r in report.ports)
+    assert rp2040_events(world) == []
 
 
 def test_progress_sees_each_port_once(four_port: Bench, world: World) -> None:

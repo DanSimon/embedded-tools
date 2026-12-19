@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import SERIAL, Cli, World
-from probectl import Bench, Locks
+from probectl import Bench, Locks, rp2040
 from probectl.cli import EXIT_BUSY
 
 #: A command that prints the probectl variables it got, as JSON.
@@ -358,6 +358,21 @@ def test_scan_json(cli: Cli, four_port: Bench, world: World) -> None:
     assert by_port["swd4.2"]["outcome"] == "identify"
     code, _, err = cli("scan", "--json", "-i")
     assert code == 2 and "--json can't ask questions" in err
+
+
+def test_scan_json_says_which_boards_were_rebooted(
+    cli: Cli, four_port: Bench, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry run reads an RP2040's flash ID too, rebooting it, and says so; other ports say they weren't."""
+    monkeypatch.setattr(rp2040, "REBOOT_SETTLE", 0)
+    world.target(f"1209:0001-2:{SERIAL}", "RP2040", [0x50031519, 0x08968F1C], designer="Raspberry Pi Trading Ltd")
+    code, out, _ = cli("scan", "--json", "--dry-run", "swd4.0", "swd4.2")
+    by_port = {r["port"]: r for r in json.loads(out)["ports"]}
+    assert code == 1  # the RP2040 would be identified
+    assert by_port["swd4.2"]["rebooted"] is True and by_port["swd4.0"]["rebooted"] is False
+    assert by_port["swd4.2"]["message"].endswith("; rebooted to read its flash ID")
+    code, out, _ = cli("scan", "--dry-run", "swd4.2")
+    assert code == 1 and "device ID 5003151908968f1c; could be RP2040; rebooted to read its flash ID" in out
 
 
 def test_target_options(cli: Cli, four_port: Bench) -> None:

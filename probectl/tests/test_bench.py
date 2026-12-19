@@ -368,6 +368,13 @@ def test_read_device_id(four_port: Bench, world: World) -> None:
     assert not [c for c in world.calls() if c.startswith("read")]  # no probe-rs reads
 
 
+def test_read_device_id_leaves_an_rp2040_alone(four_port: Bench, world: World) -> None:
+    """An RP2040's ID can only be read by rebooting it: `read_device_id` doesn't, and gives None."""
+    world.target(SEL0, "RP2040", [0x50031519, 0x08968F1C], designer="Raspberry Pi Trading Ltd")
+    assert four_port.read_device_id(SEL0, "RP2040") is None
+    assert not [c for c in world.calls() if c.startswith(("read", "dap", "rp2040"))]
+
+
 def test_run_env_adds_the_pick(four_port: Bench) -> None:
     with four_port.lease([ProbeTarget("swd4", 0)], {}) as lease:
         env = run_env(lease.pick(), {"PROBECTL_BOARD": "stale", "PATH": "/bin"})
