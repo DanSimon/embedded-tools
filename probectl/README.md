@@ -329,7 +329,9 @@ such board or probe), 409 (a held port, or a busy server) or 502 (probe-rs faile
 ### esp32-swd probes
 
 A probe whose selector is `1209:0001:SERIAL` gets an esp32-swd button, which opens a panel read through `swdprobe`,
-the esp32-swd firmware's host library. It's an optional dependency, for Python 3.12 or later:
+the esp32-swd firmware's host library. `1209:0001` is the pid.codes test ID, which devices other than esp32-swd
+probes use too, so the panel reads a probe only once swdprobe finds an esp32-swd with its serial (by the USB
+manufacturer string). swdprobe is an optional dependency, for Python 3.12 or later:
 
 ```
 uv tool install "probectl[esp32-swd] @ git+https://github.com/DanSimon/embedded-tools@v0.2.0#subdirectory=probectl"
