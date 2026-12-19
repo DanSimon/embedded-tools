@@ -50,7 +50,7 @@ TARGETSEL_REQUEST = format(0x99, "08b")[::-1]
 WAKE_TO_SWD = format(0x19BC0EA2_E3DDAFE9_86852D95_6209F392, "0128b")[::-1] + "0000" + format(0x1A, "08b")[::-1]
 
 
-#: The RP2040 bootrom's `connect_internal_flash` and `flash_exit_xip`, and its function table, as measured (B2).
+#: The RP2040 bootrom's `connect_internal_flash` and `flash_exit_xip`, and its function table, as measured on a Pico.
 RP2040_IF = 0x2491
 RP2040_EX = 0x23E5
 RP2040_TABLE = 0x7A
