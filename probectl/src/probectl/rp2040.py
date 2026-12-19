@@ -156,6 +156,7 @@ def _reboot(d: Dap, chip: Multidrop) -> None:
     """Reset the whole chip through the watchdog, as at power-on, with core 0 free to run its firmware, then check
     that it was reset and isn't halted. Raises `DapError` if it may not have been."""
     d.select(chip)
+    d.read_at([DHCSR])  # clears S_RESET_ST, which the rescue reset may have left set, so the check sees the watchdog's
     d.write_at([(WATCHDOG_SCRATCH4, 0), (PSM_WDSEL, WDSEL_ALL_BUT_OSCILLATORS)])
     d.end_debug()
     with contextlib.suppress(DapError):  # the chip resets under the write, which can go unacknowledged

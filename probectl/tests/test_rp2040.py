@@ -10,7 +10,7 @@ import pytest
 from fake_dap import FakeLink, Rp2040, model
 from probectl import rp2040
 from probectl.chips import MULTIDROP
-from probectl.dap import Dap
+from probectl.dap import Dap, DapError
 from probectl.rp2040 import FlashRead, read_flash_id
 
 FLASH_ID = [0x50031519, 0x08968F1C]
@@ -78,3 +78,16 @@ def test_a_reboot_that_doesnt_happen_is_reported() -> None:
     result, _, chip = read(watchdog=False)
     assert result == FlashRead("5003151908968f1c", "the watchdog didn't reset the chip")
     assert chip.state == "stuck"
+
+
+def test_a_failed_read_doesnt_hide_a_missing_reboot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rescue reset's own `S_RESET_ST` doesn't pass for the watchdog's: a read that fails before DHCSR is read,
+    followed by a watchdog that doesn't fire, is still reported."""
+
+    def fails(d: Dap, timeout: float) -> None:
+        raise DapError("halt failed")
+
+    monkeypatch.setattr(Dap, "halt", fails)
+    result, _, chip = read(watchdog=False)
+    assert result == FlashRead(None, "the watchdog didn't reset the chip")
+    assert chip.state == "bootrom"
