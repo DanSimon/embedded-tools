@@ -158,6 +158,9 @@ class ScanReport:
     #: Probes on USB the inventory doesn't declare (and that weren't added), by selector.
     unknown: dict[str, list[ListedProbe]] = field(default_factory=dict)
     added: list[str] = field(default_factory=list)
+    #: Declared probes whose port count scan grew (or would grow) to the interfaces probe-rs shows: (name, recorded
+    #: count, new count).
+    resized: list[tuple[str, int, int]] = field(default_factory=list)
     #: Why probe-rs couldn't list the probes (it isn't installed, say); nothing was scanned then.
     probe_rs_error: str | None = None
     #: Ports scanned another way than planned (no direct reads), and why.
@@ -484,7 +487,8 @@ def scan(
 ) -> ScanReport:
     """Scan the ports of every declared, present probe (or just `only`: `swd4`, `swd4.2`) and fix the inventory.
 
-    Ports someone holds are skipped. With `dry_run`, nothing changes and `identify` / `add_probe` aren't called.
+    A probe that shows more interfaces than it has ports gets the extra ports first. Ports someone holds are skipped.
+    With `dry_run`, nothing changes and `identify` / `add_probe` aren't called.
     `progress` is called with each port's result, held ports included, as soon as the port is done; a port that
     reported no answer may end up as `empty` in the report, once scan finds its board elsewhere.
     """
@@ -505,12 +509,13 @@ def scan(
                 continue
             name, manual = answer
             try:
-                bench.inventory.add_probe(name, base, ports=max(len(entries), 1), manual=manual)
+                bench.inventory.add_probe(name, base, ports=_port_count(entries), manual=manual)
             except BenchError as e:
                 report.warnings.append(f"didn't add probe {base}: {e}")
                 continue
             report.added.append(name)
             del report.unknown[base]
+    _grow_probes(bench, only, dry_run, report)
 
     chip_names = _ChipNames(bench, report)
     absent: set[str] = set()
@@ -540,6 +545,27 @@ def scan(
     specs = {b.name: b.spec for b in bench.boards()}
     report.ports = [replace(r, spec=specs.get(r.board)) if r.board else r for r in report.ports]
     return report
+
+
+def _port_count(entries: Sequence[ListedProbe]) -> int:
+    """Return the port count for a probe that probe-rs lists with `entries` as its interfaces."""
+    return max(len(entries), 1)
+
+
+def _grow_probes(bench: Bench, only: Sequence[str], dry_run: bool, report: ScanReport) -> None:
+    """Raise the port count of each present probe in scope to the interfaces probe-rs shows, and add it to
+    `report.resized`. A count never shrinks: a probe can enumerate partly. With `dry_run`, only report it."""
+    names = {parse_port(text)[0] for text in only}
+    for probe in bench.probes():
+        if names and probe.name not in names:
+            continue
+        entries = bench.interfaces(probe)
+        count = _port_count(entries)
+        if not entries or count <= probe.ports:
+            continue
+        if not dry_run:
+            bench.inventory.set_probe(probe.name, ports=count)
+        report.resized.append((probe.name, probe.ports, count))
 
 
 def _named(board: Board) -> str:

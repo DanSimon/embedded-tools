@@ -174,17 +174,18 @@ name a board with its spec: `nrf54l15-3 (acme_sensor), device ID …`.
 
 The existing-board list leaves out boards whose recorded DPIDR or device code differs, and puts the recorded board, then
 boards of the family read, first. Without a terminal, scan lists what needs identifying (with "could be A, B, C" when it
-has candidates) and exits 1. Scan also offers to add probes on USB that aren't in the inventory. `--dry-run` changes
-nothing in the inventory (it still reboots the RP2040 boards it reads), and exits 1 if anything would change. If
-probe-rs can't list probes, scan says why and exits 1 without scanning. Warnings (a port read through probe-rs because
-it couldn't be opened directly, a failed `probe-rs chip list`, an RP2040 that may be held in its bootrom) are printed,
-and are in the JSON's `warnings`.
+has candidates) and exits 1. Scan also offers to add probes on USB that aren't in the inventory, and grows a probe's
+port count to the interfaces probe-rs shows for it (it never shrinks one). `--dry-run` changes nothing in the inventory
+(it still reboots the RP2040 boards it reads), and exits 1 if anything would change. If probe-rs can't list probes, scan
+says why and exits 1 without scanning. Warnings (a port read through probe-rs because it couldn't be opened directly, a
+failed `probe-rs chip list`, an RP2040 that may be held in its bootrom) are printed, and are in the JSON's `warnings`.
 
 `--json` never asks: it reports the ports to identify, and the locked ones, in `needs_attention`, and the ports it
-couldn't read in `errors`. Every port result has `port`, `outcome`, `message`, `board`, `changes` (whether the
-inventory changed, or would), `spec` (the board's spec after the scan, or `null`), `locked` (why the target's
-debug port looks locked, as the message says it, or `null`) and `rebooted` (whether scan rebooted the board to read
-its device ID). One for a target scan read (identify, skipped, or locked) also has:
+couldn't read in `errors`, and the probes whose port count grew in `resized` (`name`, `ports`, `was`). Every port result
+has `port`, `outcome`, `message`, `board`, `changes` (whether the inventory changed, or would), `spec` (the board's spec
+after the scan, or `null`), `locked` (why the target's debug port looks locked, as the message says it, or `null`) and
+`rebooted` (whether scan rebooted the board to read its device ID). One for a target scan read (identify, skipped, or
+locked) also has:
 
 - `read`: `dpidr`, `vendor`, `device_code`, `family`, `line`, `lines`, `flash_kb`, `package`, `pins`, `core`,
   `chip` (the chip probe-rs detected) and `device_id`. Anything not read is `null`

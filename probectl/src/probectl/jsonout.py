@@ -134,6 +134,7 @@ def scan_json(report: ScanReport, dry_run: bool) -> dict[str, Any]:
     return {
         "dry_run": dry_run,
         "added": report.added,
+        "resized": [{"name": name, "ports": count, "was": was} for name, was, count in report.resized],
         "ports": [port_result_json(r) for r in report.ports],
         "absent": [{"name": p.name, "selector": p.selector} for p in report.absent],
         "unknown": unknown_json(report.unknown),

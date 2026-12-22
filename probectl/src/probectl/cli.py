@@ -916,7 +916,11 @@ def scan_cmd(
 def _scan_status(report: ScanReport, dry_run: bool) -> int:
     if report.probe_rs_error or report.needs_attention or report.errors:
         return 1
-    return 1 if dry_run and any(r.changes for r in report.ports) else 0
+    return 1 if dry_run and _scan_changes(report) else 0
+
+
+def _scan_changes(report: ScanReport) -> bool:
+    return bool(report.resized) or any(r.changes for r in report.ports)
 
 
 def _print_scan(report: ScanReport, dry_run: bool) -> None:
@@ -925,6 +929,8 @@ def _print_scan(report: ScanReport, dry_run: bool) -> None:
         return
     for name in report.added:
         _say(f"Added probe {name}.")
+    for name, was, count in report.resized:
+        _say(f"Probe {name}: " + (f"would have {count} ports" if dry_run else f"{count} ports") + f" (was {was}).")
     if report.ports:
         table = _grid()
         for r in report.ports:
@@ -953,7 +959,7 @@ def _print_scan(report: ScanReport, dry_run: bool) -> None:
         )
     if attention or not dry_run:
         return
-    _say("Nothing changed (dry run)." if any(r.changes for r in report.ports) else "Nothing to do.")
+    _say("Nothing changed (dry run)." if _scan_changes(report) else "Nothing to do.")
 
 
 # Leases

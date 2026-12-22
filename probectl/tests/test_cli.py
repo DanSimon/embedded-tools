@@ -347,6 +347,18 @@ def test_board_rename(cli: Cli, four_port: Bench) -> None:
     other.release()
 
 
+def test_scan_reports_resized_probe(cli: Cli, four_port: Bench, world: World) -> None:
+    """Scan's text and JSON name a probe whose port count grew, and a dry run that would grow one exits 1."""
+    four_port.inventory.set_probe("swd4", ports=2)
+    code, out, _ = cli("scan", "--dry-run")
+    assert code == 1 and "Probe swd4: would have 4 ports (was 2)." in out and "Nothing to do." not in out
+    code, out, _ = cli("scan", "--json", "--dry-run")
+    assert code == 1 and json.loads(out)["resized"] == [{"name": "swd4", "ports": 4, "was": 2}]
+    code, out, _ = cli("scan", "--no-input")
+    assert code == 0 and "Probe swd4: 4 ports (was 2)." in out
+    assert json.loads(cli("scan", "--json")[1])["resized"] == []
+
+
 def test_scan_json(cli: Cli, four_port: Bench, world: World) -> None:
     world.target(f"1209:0001-2:{SERIAL}", "nRF54L", [0x999, 0x1])
     code, out, _ = cli("scan", "--json")
