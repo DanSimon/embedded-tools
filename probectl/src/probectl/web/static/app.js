@@ -413,6 +413,7 @@ function renderReport(report) {
   }
   const lines = [];
   if (report.probe_rs_error) lines.push(h("p", { class: "error" }, `can't scan: ${report.probe_rs_error}`));
+  for (const r of report.resized) lines.push(h("p", {}, `${r.name}: ${r.ports} ports (was ${r.was})`));
   for (const p of report.absent) lines.push(h("p", { class: "bad" }, `${p.name}: not on USB (${p.selector})`));
   const declared = new Set((state.bench?.probes || []).map((p) => p.selector.toLowerCase()));
   for (const u of report.unknown.filter((u) => !declared.has(u.selector.toLowerCase()))) {

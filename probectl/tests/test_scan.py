@@ -239,6 +239,51 @@ def test_add_unknown_probe(four_port: Bench, world: World) -> None:
     assert four_port.inventory.board("dk52-a").placement.port_name == "swd2.1"  # type: ignore[union-attr]
 
 
+def test_grows_port_count(four_port: Bench, world: World) -> None:
+    """A probe recorded with fewer ports than the interfaces it shows gets the rest, and scan reads them."""
+    four_port.inventory.set_probe("swd4", ports=2)
+    world.target(SEL.format(3), "nRF54L", [0x777, 0x1])
+    report = scan(four_port)
+    assert report.resized == [("swd4", 2, 4)]
+    assert four_port.inventory.probe("swd4").ports == 4
+    assert list(outcomes(report)) == [f"swd4.{n}" for n in range(4)]
+    assert outcomes(report)["swd4.3"] == "identify"
+
+
+def test_grows_port_count_before_resolving_only(four_port: Bench, world: World) -> None:
+    """Scanning a port the inventory doesn't have yet, but the probe shows, works on the first scan."""
+    four_port.inventory.set_probe("swd4", ports=2)
+    report = scan(four_port, ["swd4.3"])
+    assert report.resized == [("swd4", 2, 4)] and list(outcomes(report)) == ["swd4.3"]
+    assert four_port.inventory.probe("swd4").ports == 4
+
+
+def test_dry_run_reports_growth_only(four_port: Bench, world: World) -> None:
+    """A dry run reports the growth, records nothing, and reads only the recorded ports."""
+    four_port.inventory.set_probe("swd4", ports=2)
+    report = scan(four_port, dry_run=True)
+    assert report.resized == [("swd4", 2, 4)]
+    assert four_port.inventory.probe("swd4").ports == 2
+    assert list(outcomes(report)) == ["swd4.0", "swd4.1"]
+
+
+def test_never_shrinks_port_count(four_port: Bench, world: World) -> None:
+    """A probe showing fewer interfaces than its ports keeps its count."""
+    four_port.inventory.set_probe("swd4", ports=6)
+    report = scan(four_port)
+    assert not report.resized and four_port.inventory.probe("swd4").ports == 6
+
+
+def test_grows_only_probes_in_scope(four_port: Bench, world: World) -> None:
+    """A probe that `only` leaves out keeps its count."""
+    world.probe("TWO", [0, 1])
+    four_port.inventory.add_probe("swd2", "1209:0001:TWO", ports=1)
+    four_port.inventory.set_probe("swd4", ports=2)
+    report = scan(four_port, ["swd2"])
+    assert report.resized == [("swd2", 1, 2)]
+    assert four_port.inventory.probe("swd4").ports == 2
+
+
 def test_scan_only_some_ports(four_port: Bench, world: World) -> None:
     assert list(outcomes(scan(four_port, ["swd4.1"]))) == ["swd4.1"]
     assert list(outcomes(scan(four_port, ["swd4"]))) == [f"swd4.{n}" for n in range(4)]
