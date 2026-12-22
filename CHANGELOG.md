@@ -35,6 +35,11 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 - probectl: scan no longer asks about a chip whose debug port is locked (it can't read its device ID). It reports the
   port as `locked`, which needs attention (exit status 1).
 
+### Fixed
+
+- probectl: scan grows a probe's port count to the interfaces probe-rs shows for it, so ports a probe gains after it
+  was added are scanned and can be leased. It never lowers a count. `scan --json` has a new `resized` field.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
