@@ -37,17 +37,24 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:
 .dim { color: var(--dim); }
 .spacer { flex: 1; }
 
-.bar {
-  position: sticky; top: 0; z-index: 2;
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--line);
-}
-main { padding: 0 20px 40px; max-width: 1200px; }
+/* The header bar's content, the banners and main share one centered column. */
+.wrap { max-width: 1200px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+.bar { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); }
+.bar-inner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; }
+main { padding-bottom: 40px; }
 
-.banner { margin: 8px 20px 0; padding: 8px 12px; border-radius: 6px; border: 1px solid; }
+.banner { margin: 8px 0 0; padding: 8px 12px; border-radius: 6px; border: 1px solid; }
 .banner.warn { color: var(--warn); border-color: var(--warn); }
 .banner.bad { color: var(--bad); border-color: var(--bad); }
-.banner.ok { color: var(--ok); border-color: var(--ok); margin: 8px 0 0; }
+.banner.ok { color: var(--ok); border-color: var(--ok); }
+
+.tabs { display: flex; gap: 4px; margin: 20px 0 12px; border-bottom: 1px solid var(--line); }
+.tabs a {
+  padding: 6px 12px; margin-bottom: -1px; color: var(--dim); text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.tabs a:hover { color: var(--fg); }
+.tabs a[aria-selected="true"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent); }
 
 .card {
   background: var(--card); border: 1px solid var(--line); border-radius: 8px;

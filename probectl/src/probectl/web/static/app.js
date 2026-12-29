@@ -4,6 +4,11 @@
 const BENCH_POLL_MS = 2000;
 const SCAN_POLL_MS = 1000;
 const SWD_POLL_MS = 1000;
+// A finished scan's results panel shows for this long after it finished.
+const SCAN_SHOWN_MS = 60 * 60 * 1000;
+// The tabs, by the URL fragment that selects them; the first is the default. No element may have one of
+// these as its id: the browser would scroll to it.
+const TABS = ["probes", "leases", "unplaced"];
 // How much current history an esp32-swd panel keeps.
 const SWD_HISTORY_MS = 5 * 60 * 1000;
 // esp32-swd probes have this VID:PID (as do other pid.codes test devices: the server tells them apart).
@@ -130,11 +135,14 @@ function holderShort(holder) {
   return `held by pid ${holder.pid ?? "?"}` + (name ? ` (${name})` : "");
 }
 
+// Parses the server's timestamps, strftime's %z form (+0100), which Date only takes as +01:00.
+function parseTime(text) {
+  return new Date(text.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+}
+
 function since(started) {
   if (!started) return "";
-  // `started` is strftime's %z form (+0100): Date needs +01:00.
-  const when = new Date(started.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
-  const s = Math.max(0, Math.round((Date.now() - when.getTime()) / 1000));
+  const s = Math.max(0, Math.round((Date.now() - parseTime(started).getTime()) / 1000));
   if (isNaN(s)) return started;
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
@@ -168,6 +176,12 @@ function scanResults() {
 
 function scanning() {
   return state.scan?.state === "running";
+}
+
+// Whether `scan` finished more than SCAN_SHOWN_MS ago.
+function scanStale(scan) {
+  if (!scan?.finished || scan.state === "running") return false;
+  return Date.now() - parseTime(scan.finished).getTime() > SCAN_SHOWN_MS;
 }
 
 function scanButton(only, label, disabled) {
@@ -223,12 +237,15 @@ function renderBench() {
   replace("inventory", bench.inventory);
   renderActions();
   replace("warnings", bench.warnings.map((w) => h("div", { class: "banner warn" }, w)));
+  replace("count-probes", ` (${bench.probes.length})`);
+  replace("count-leases", ` (${bench.leases.length})`);
+  replace("count-unplaced", ` (${bench.unplaced.length})`);
   replace(
-    "probes",
+    "probe-list",
     bench.probes.length ? bench.probes.map((p) => probeCard(p, boards, results)) : empty("No probes in the inventory."),
   );
   replace(
-    "leases",
+    "lease-list",
     bench.leases.length
       ? table(
           ["Lease", "Purpose", "Repo", "Worktree", "PID", "Host", "Held for"],
@@ -249,7 +266,7 @@ function renderBench() {
       : empty("No leases held."),
   );
   replace(
-    "unplaced",
+    "unplaced-list",
     bench.unplaced.length
       ? table(
           ["Board", "Chip", "Spec", "Tags", "Device ID", "Description"],
@@ -290,6 +307,21 @@ function renderBench() {
         )
       : empty(bench.probe_rs_error ? "Unknown: probe-rs can't list probes." : "None."),
   );
+}
+
+// Tabs: the URL fragment selects one, so a reload keeps it.
+
+function currentTab() {
+  const tab = location.hash.slice(1);
+  return TABS.includes(tab) ? tab : TABS[0];
+}
+
+function showTab() {
+  const tab = currentTab();
+  for (const name of TABS) {
+    document.getElementById(`tab-${name}`).setAttribute("aria-selected", String(name === tab));
+    document.getElementById(`pane-${name}`).hidden = name !== tab;
+  }
 }
 
 // Top bar
@@ -387,7 +419,7 @@ function scanStateText(scan) {
 
 function renderScan() {
   const scan = state.scan;
-  if (!scan || scan.state === "none" || state.scanClosed) return;
+  if (!scan || scan.state === "none" || state.scanClosed || scanStale(scan)) return;
   scanPanel();
   replace("scan-error");
   replace("scan-state", scanStateText(scan));
@@ -404,6 +436,17 @@ function renderScan() {
   );
   renderReport(scan.report);
   renderIdentifyForms(scan);
+}
+
+// Keeps the scan panel's age current, and closes it once its scan is stale, unless it has focus or shows an error.
+function ageScan() {
+  const panel = document.getElementById("scan-panel");
+  if (!panel || !state.scan?.finished || scanning()) return;
+  if (!scanStale(state.scan)) {
+    replace("scan-state", scanStateText(state.scan));
+  } else if (!panel.contains(document.activeElement) && !document.getElementById("scan-error").textContent) {
+    closeScan();
+  }
 }
 
 function renderReport(report) {
@@ -822,7 +865,7 @@ function openAddProbe(unknown) {
   openForm("Add probe", form);
 }
 
-// esp32-swd panels: read only while open and the page is visible; the server pauses them while a port is leased.
+// esp32-swd panels: read only while open and on screen; the server pauses them while a port is leased.
 
 function isSwd(probe) {
   return probe.selector.toLowerCase().startsWith(SWD_VID_PID);
@@ -853,7 +896,7 @@ async function pollSwd(name) {
   panel.running = true;
   try {
     while (panel.open) {
-      if (document.visibilityState === "visible") await refreshSwd(name);
+      if (document.visibilityState === "visible" && currentTab() === "probes") await refreshSwd(name);
       await new Promise((resolve) => setTimeout(resolve, SWD_POLL_MS));
     }
   } finally {
@@ -1065,6 +1108,7 @@ async function refreshBench() {
   try {
     state.bench = await api("api/bench");
     renderBench();
+    ageScan();
     replace("updated", `updated ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     replace("warnings", h("div", { class: "banner bad" }, e.message));
@@ -1087,6 +1131,8 @@ function every(ms, fn) {
   tick();
 }
 
+window.addEventListener("hashchange", showTab);
+showTab();
 every(BENCH_POLL_MS, refreshBench);
 refreshScan().then(() => {
   if (scanning()) pollScan();
