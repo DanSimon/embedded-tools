@@ -304,15 +304,22 @@ runner = "probectl run --spec widget5_1 -- probe-rs run --chip nRF54L15"
 JSON API over the bench, on `http://127.0.0.1:7878/` by default, until Ctrl-C or SIGTERM. `--open` opens the page in
 the default browser.
 
-The page shows every probe with its ports, boards, presence and leases, the held leases with their holders (purpose,
-repo, worktree, pid, host and how long), the unplaced boards, and the probes on USB that aren't in the inventory. It
+The page has three tabs, each label giving its count:
+
+- **Probes**: every probe with its ports, boards, presence and leases, then the probes on USB that aren't in the
+  inventory
+- **Leases**: the held leases with their holders (purpose, repo, worktree, pid, host and how long)
+- **Unplaced boards**
+
+The URL's fragment (`#probes`, `#leases`, `#unplaced`) selects the tab, so a reload or a link keeps it. The page
 refreshes every 2 s while it's open, and touches no target to do so.
 
 From the page you can:
 
 - **Scan** every port, one probe or one port. The scan runs in the server, as `probectl scan --no-input` does
   (held ports are skipped, nothing is erased), and the page shows each port's result as it comes in. One scan runs
-  at a time.
+  at a time. The results panel, and the identify forms in it, are hidden once the scan finished more than an hour
+  ago; each port's last outcome still shows in its probe's table.
 - **Identify** each port the scan left to identify, with a form like `probectl scan -i`'s questions: a new board (chip,
   name, description, spec, tags) or one of the existing boards the target could be. Recording it scans that port again,
   and refuses if the target there isn't the one the scan read (its device ID, or for a chip without one, its DPIDR and
@@ -363,7 +370,7 @@ Without it, the panel says what to install. The panel shows:
 A switch per port, and one for every port, turns the probe's background polling on or off. The setting lasts until
 the probe reboots.
 
-The server reads a probe only while a page shows its panel: the current about once a second, the rest at most every
+The server reads a probe only while a page shows its panel, open on the Probes tab: the current about once a second, the rest at most every
 5 s. A read claims a USB interface for a few milliseconds, and probe-rs fails if it opens the probe at that moment.
 So while probectl shows any of the probe's ports leased, the server doesn't read the probe or switch its polling: the
 panel shows its last reading, paused, naming the holder. A probe-rs run without a probectl lease isn't seen, and can
