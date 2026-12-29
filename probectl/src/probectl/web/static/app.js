@@ -6,7 +6,8 @@ const SCAN_POLL_MS = 1000;
 const SWD_POLL_MS = 1000;
 // A finished scan's results panel shows for this long after it finished.
 const SCAN_SHOWN_MS = 60 * 60 * 1000;
-// The tabs, by the URL fragment that selects them; the first is the default.
+// The tabs, by the URL fragment that selects them; the first is the default. No element may have one of
+// these as its id: the browser would scroll to it.
 const TABS = ["probes", "leases", "unplaced"];
 // How much current history an esp32-swd panel keeps.
 const SWD_HISTORY_MS = 5 * 60 * 1000;
@@ -240,11 +241,11 @@ function renderBench() {
   replace("count-leases", ` (${bench.leases.length})`);
   replace("count-unplaced", ` (${bench.unplaced.length})`);
   replace(
-    "probes",
+    "probe-list",
     bench.probes.length ? bench.probes.map((p) => probeCard(p, boards, results)) : empty("No probes in the inventory."),
   );
   replace(
-    "leases",
+    "lease-list",
     bench.leases.length
       ? table(
           ["Lease", "Purpose", "Repo", "Worktree", "PID", "Host", "Held for"],
@@ -265,7 +266,7 @@ function renderBench() {
       : empty("No leases held."),
   );
   replace(
-    "unplaced",
+    "unplaced-list",
     bench.unplaced.length
       ? table(
           ["Board", "Chip", "Spec", "Tags", "Device ID", "Description"],
