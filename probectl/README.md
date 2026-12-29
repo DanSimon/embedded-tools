@@ -370,11 +370,11 @@ Without it, the panel says what to install. The panel shows:
 A switch per port, and one for every port, turns the probe's background polling on or off. The setting lasts until
 the probe reboots.
 
-The server reads a probe only while a page shows its panel, open on the Probes tab: the current about once a second, the rest at most every
-5 s. A read claims a USB interface for a few milliseconds, and probe-rs fails if it opens the probe at that moment.
-So while probectl shows any of the probe's ports leased, the server doesn't read the probe or switch its polling: the
-panel shows its last reading, paused, naming the holder. A probe-rs run without a probectl lease isn't seen, and can
-collide with a read while a panel is open.
+The server reads a probe only while a page shows its panel, open on the Probes tab: the current about once a
+second, the rest at most every 5 s. A read claims a USB interface for a few milliseconds, and probe-rs fails if it
+opens the probe at that moment. So while probectl shows any of the probe's ports leased, the server doesn't read the
+probe or switch its polling: the panel shows its last reading, paused, naming the holder. A probe-rs run without a
+probectl lease isn't seen, and can collide with a read while a panel is open.
 
 probectl leases port N of a probe through USB interface N. When the probe has an interface routed to another port,
 the panel warns which port each such lease reaches. The page doesn't move interfaces: `swdprobe select` does.

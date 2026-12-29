@@ -17,7 +17,9 @@ and edeploy, which release together under one version and one tag (`v<version>`)
 - probectl: `probectl serve` serves a web page and JSON API over the bench: probes, ports, boards and presence,
   held leases with their holders, unplaced boards, and probes on USB that aren't in the inventory. From the page you
   can scan (each port's result shows as it comes in), identify the boards a scan couldn't, and add boards and probes.
-  It listens on loopback by default; `--host` and `--allowed-host` put it behind a reverse proxy.
+  Probes, leases and unplaced boards are on separate tabs, and a scan's results panel is hidden once the scan
+  finished more than an hour ago. It listens on loopback by default; `--host` and `--allowed-host` put it behind a
+  reverse proxy.
 - probectl: the `esp32-swd` extra (Python 3.12 or later) adds an esp32-swd panel to `probectl serve`'s page: the
   probe's firmware and features, each port's interface, target and polling, the current monitor's reading, and a
   polling switch per port. It doesn't read a probe while one of its ports is leased.
